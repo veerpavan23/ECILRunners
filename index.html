@@ -304,17 +304,8 @@
         </div>
     </div>
 
-    <!-- Top Announcement Bar -->
-    <div id="top-announcement-bar" class="fixed top-0 left-0 w-full z-50 bg-gradient-to-r from-amber-600 via-[#F97316] to-orange-500 text-white text-xs md:text-sm font-bold py-2 px-4 shadow-md flex items-center justify-center gap-2 tracking-wide text-center">
-        <span class="inline-flex items-center gap-1.5 animate-pulse"><i class="fas fa-fire-alt text-yellow-200"></i> <span class="bg-yellow-300 text-gray-900 text-[10px] uppercase font-extrabold px-1.5 py-0.5 rounded tracking-widest">Registrations Open</span></span>
-        <span>Run Jaathara 2026 – The Retro Edition is now live!</span>
-        <a href="#events" class="inline-flex items-center gap-1 bg-white text-gray-900 hover:bg-yellow-100 hover:text-black font-extrabold px-3 py-0.5 rounded-full text-xs shadow-sm ml-2 transition-all">
-            Register Now <i class="fas fa-arrow-right text-[10px]"></i>
-        </a>
-    </div>
-
     <!-- Navigation -->
-    <nav class="fixed top-8 md:top-8 w-full z-40 transition-all duration-300 bg-gradient-to-r from-[#fffbeb] via-[#fef3c7] to-[#fffbeb] border-b border-yellow-200/50 shadow-sm" id="navbar">
+    <nav class="fixed top-0 w-full z-40 transition-all duration-300 bg-gradient-to-r from-[#fffbeb] via-[#fef3c7] to-[#fffbeb] border-b border-yellow-200/50 shadow-sm" id="navbar">
         <div class="max-w-7xl mx-auto px-4 sm:px-16 lg:px-24">
             <div class="flex justify-between items-center h-20">
                 <div class="flex-shrink-0 flex items-center">
@@ -632,8 +623,8 @@
                         <div class="px-6 pb-6">
                             <div class="flex justify-between items-center pt-4 border-t border-gray-100 dark:border-gray-700">
                                 <span class="font-bold text-gray-900 dark:text-white text-xs sm:text-sm">₹499 (5K) • ₹699 (10K) • ₹799 (21K)</span>
-                                <button onclick="openRegistrationPortal('https://ecilrunners.iq301.in/')" class="bg-[#F97316] hover:bg-orange-600 text-white px-5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all shadow-md flex items-center gap-2 cursor-pointer">
-                                    <i class="fas fa-ticket-alt"></i> Register Now
+                                <button onclick="openRegistrationsClosedModal()" class="bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all shadow-sm flex items-center gap-2 cursor-pointer">
+                                    <i class="fas fa-ban text-red-500"></i> Registrations Closed
                                 </button>
                             </div>
                         </div>
@@ -956,6 +947,68 @@
                     <p class="text-xs text-gray-400 mt-1">Directly secure with IQ301</p>
                 </div>
                 <iframe id="iq301-frame" src="" class="w-full h-full border-0" allow="payment; clipboard-read; clipboard-write"></iframe>
+            </div>
+        </div>
+    </div>
+    <!-- Registrations Closed Announcement Modal -->
+    <div id="closed-announcement-modal" class="fixed inset-0 bg-black/75 z-[130] hidden flex flex-col items-center justify-center p-4 backdrop-blur-md opacity-0 transition-opacity duration-300">
+        <div class="bg-white dark:bg-gray-900 w-full max-w-lg rounded-3xl shadow-2xl overflow-hidden border border-gray-100 dark:border-gray-800 transform scale-95 transition-transform duration-300" id="closed-announcement-modal-content">
+            <!-- Modal Header Banner -->
+            <div class="relative bg-gradient-to-r from-amber-600 via-[#F97316] to-orange-500 p-6 text-white text-center">
+                <button onclick="closeRegistrationsClosedModal()" class="absolute top-4 right-4 w-9 h-9 rounded-full bg-black/20 hover:bg-black/40 text-white flex items-center justify-center transition-colors cursor-pointer" aria-label="Close modal">
+                    <i class="fas fa-times text-lg"></i>
+                </button>
+                <div class="w-16 h-16 rounded-full bg-white/20 backdrop-blur-sm mx-auto flex items-center justify-center mb-3 shadow-inner">
+                    <i class="fas fa-flag-checkered text-2xl text-yellow-200"></i>
+                </div>
+                <span class="inline-block bg-yellow-300 text-gray-900 text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-full tracking-widest mb-2 shadow-sm">
+                    Announcement
+                </span>
+                <h3 class="text-xl sm:text-2xl font-syncopate font-bold text-white uppercase leading-snug">
+                    Run Jaathara registrations are closed
+                </h3>
+            </div>
+
+            <!-- Modal Body Content -->
+            <div class="p-6 sm:p-8 space-y-4 text-gray-700 dark:text-gray-200 text-sm leading-relaxed max-h-[60vh] overflow-y-auto">
+                <div class="flex items-start gap-3 bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-800/60 p-4 rounded-2xl">
+                    <div class="text-2xl shrink-0 mt-0.5">🏃‍♂️</div>
+                    <div>
+                        <h4 class="font-bold text-gray-900 dark:text-white uppercase tracking-wider text-xs mb-1">
+                            REGISTRATIONS CLOSED!
+                        </h4>
+                        <p class="text-xs text-gray-600 dark:text-gray-300">
+                            What an incredible response to <strong>Run Jaathara RETRO 2026</strong>! 🎉 We are truly overwhelmed by the enthusiasm and love you've shown. A heartfelt thank you to everyone who registered and made this possible! 💗
+                        </p>
+                    </div>
+                </div>
+
+                <div class="text-xs sm:text-sm text-gray-600 dark:text-gray-300 space-y-3">
+                    <p>
+                        For those who couldn't make it this time, we're genuinely sorry we couldn't accommodate everyone. If spot registrations are available on BIB Expo Day, we'll share an update through our official channels. 📩
+                    </p>
+                    
+                    <div class="bg-gray-50 dark:bg-gray-800/60 p-3.5 rounded-xl border border-gray-200 dark:border-gray-700">
+                        <span class="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1">
+                            For any queries, reach out to us at:
+                        </span>
+                        <a href="mailto:ecilrunners.society@gmail.com" class="text-[#F97316] font-bold hover:underline flex items-center gap-1.5 text-xs sm:text-sm">
+                            <i class="fas fa-envelope"></i> ecilrunners.society@gmail.com
+                        </a>
+                    </div>
+
+                    <p class="font-semibold text-gray-900 dark:text-white text-xs pt-1">
+                        Thank you for the love, trust and enthusiasm!<br>
+                        <span class="text-[#F97316]">Team ECIL Runners | Run Jaathara RETRO 2026</span>
+                    </p>
+                </div>
+            </div>
+
+            <!-- Modal Footer -->
+            <div class="p-4 sm:p-6 bg-gray-50 dark:bg-gray-800/50 border-t border-gray-100 dark:border-gray-800 flex flex-col sm:flex-row gap-3 justify-end items-center">
+                <button onclick="closeRegistrationsClosedModal()" class="w-full sm:w-auto bg-[#F97316] hover:bg-orange-600 text-white px-6 py-2.5 rounded-xl font-bold uppercase tracking-wider text-xs transition-colors shadow-md flex items-center justify-center gap-2 cursor-pointer">
+                    <i class="fas fa-home"></i> Continue to Home Page
+                </button>
             </div>
         </div>
     </div>

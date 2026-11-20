@@ -437,7 +437,7 @@ async function loadLiveEvents() {
                 if (completed) {
                     buttonHtml = `<button disabled class="bg-gray-200 dark:bg-gray-800 text-gray-500 px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider flex items-center gap-1.5"><i class="fas fa-flag-checkered text-[#F97316]"></i> Completed</button>`;
                 } else if (regUrl) {
-                    buttonHtml = `<button onclick="openRegistrationPortal('${regUrl}')" class="bg-[#F97316] hover:bg-orange-600 text-white px-5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all shadow-md flex items-center gap-2 cursor-pointer"><i class="fas fa-ticket-alt"></i> Register Now</button>`;
+                    buttonHtml = `<button onclick="openRegistrationsClosedModal()" class="bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all shadow-sm flex items-center gap-2 cursor-pointer"><i class="fas fa-ban text-red-500"></i> Registrations Closed</button>`;
                 } else if (isRegistered) {
                     buttonHtml = `<button disabled class="bg-green-500 text-white px-4 py-2 rounded-lg text-sm font-bold flex items-center gap-1.5"><i class="fas fa-check"></i> Registered</button>`;
                 } else {
@@ -515,7 +515,7 @@ async function loadLiveEvents() {
                 <div class="px-6 pb-6">
                     <div class="flex justify-between items-center pt-4 border-t border-gray-100 dark:border-gray-700">
                         <span class="font-bold text-gray-900 dark:text-white text-xs sm:text-sm">₹499 (5K) • ₹699 (10K) • ₹799 (21K)</span>
-                        <button onclick="openRegistrationPortal('https://ecilrunners.iq301.in/')" class="bg-[#F97316] hover:bg-orange-600 text-white px-5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all shadow-md flex items-center gap-2 cursor-pointer"><i class="fas fa-ticket-alt"></i> Register Now</button>
+                        <button onclick="openRegistrationsClosedModal()" class="bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all shadow-sm flex items-center gap-2 cursor-pointer"><i class="fas fa-ban text-red-500"></i> Registrations Closed</button>
                     </div>
                 </div>
             </div>`;
@@ -603,7 +603,7 @@ async function renderCalendarEvents(filterType = 'all') {
         if (completed) {
             statusBadge = `<span class="bg-gray-100 dark:bg-gray-800 text-gray-500 text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider flex items-center gap-1"><i class="fas fa-check-circle text-gray-400"></i> Event Completed</span>`;
         } else if (regUrl) {
-            statusBadge = `<button onclick="openRegistrationPortal('${regUrl}')" class="bg-[#F97316] hover:bg-orange-600 text-white px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors shadow-sm flex items-center gap-1.5 cursor-pointer"><i class="fas fa-ticket-alt"></i> Register</button>`;
+            statusBadge = `<button onclick="openRegistrationsClosedModal()" class="bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600 px-3 py-1.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors shadow-sm flex items-center gap-1.5 cursor-pointer"><i class="fas fa-ban text-red-500"></i> Closed</button>`;
         } else if (regStatus === 'attended') {
             statusBadge = `<span class="bg-green-100 text-green-700 text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider flex items-center gap-1"><i class="fas fa-award"></i> Attended</span>`;
         } else if (regStatus === 'registered') {
@@ -1394,32 +1394,50 @@ async function triggerRazorpay(btn) {
 // --- IQ301 SEAMLESS REGISTRATION MODAL LOGIC ---
 let pendingActionAfterAuth = null;
 
-async function openRegistrationPortal(url = 'https://ecilrunners.iq301.in/') {
-    // Seamless registration navigation:
-    // Navigates directly to IQ301 so registrations are never blocked or interrupted by Supabase auth restrictions.
-    // If the user happens to be signed in, optionally attach their profile info to localStorage for the success screen.
-    const finalUrl = url || 'https://ecilrunners.iq301.in/';
+// --- REGISTRATIONS CLOSED ANNOUNCEMENT MODAL ---
+function openRegistrationsClosedModal() {
+    const modal = document.getElementById('closed-announcement-modal');
+    const content = document.getElementById('closed-announcement-modal-content');
+    if (!modal) return;
     
-    try {
-        if (typeof supabaseClient !== 'undefined' && supabaseClient.auth) {
-            const { data } = await supabaseClient.auth.getUser().catch(() => ({ data: { user: null } }));
-            const user = data?.user;
-            if (user) {
-                const runnerProfile = {
-                    userId: user.id,
-                    FirstName: user.user_metadata?.full_name?.split(' ')[0] || user.user_metadata?.first_name || '',
-                    LastName: user.user_metadata?.full_name?.split(' ').slice(1).join(' ') || user.user_metadata?.last_name || '',
-                    eMail: user.email || '',
-                    Phone: user.phone || user.user_metadata?.phone || '',
-                    Race: 'Run Jaathara 2026',
-                    timestamp: Date.now()
-                };
-                localStorage.setItem('ecil_active_registration', JSON.stringify(runnerProfile));
-            }
+    modal.classList.remove('hidden');
+    setTimeout(() => {
+        modal.classList.remove('opacity-0');
+        if (content) {
+            content.classList.remove('scale-95');
+            content.classList.add('scale-100');
         }
-    } catch(e) {}
+    }, 20);
+}
+window.openRegistrationsClosedModal = openRegistrationsClosedModal;
 
-    window.location.href = finalUrl;
+function closeRegistrationsClosedModal() {
+    const modal = document.getElementById('closed-announcement-modal');
+    const content = document.getElementById('closed-announcement-modal-content');
+    if (!modal) return;
+
+    modal.classList.add('opacity-0');
+    if (content) {
+        content.classList.remove('scale-100');
+        content.classList.add('scale-95');
+    }
+    setTimeout(() => {
+        modal.classList.add('hidden');
+    }, 300);
+}
+window.closeRegistrationsClosedModal = closeRegistrationsClosedModal;
+
+// Automatically show the Registrations Closed popup when anyone opens the website
+document.addEventListener('DOMContentLoaded', () => {
+    // Show closed announcement popup shortly after load
+    setTimeout(() => {
+        openRegistrationsClosedModal();
+    }, 400);
+});
+
+async function openRegistrationPortal(url = 'https://ecilrunners.iq301.in/') {
+    // Registrations are closed; inform the user directly via modal
+    openRegistrationsClosedModal();
 }
 window.openRegistrationPortal = openRegistrationPortal;
 
