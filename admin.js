@@ -165,6 +165,20 @@ async function grantAdminAccess(user) {
     setDebug(`grantAdminAccess invoked for ${user?.email || user?.id}`);
     loginScreen.classList.add('hidden');
     dashboardScreen.classList.remove('hidden');
+
+    const navEmail = document.getElementById('nav-admin-email');
+    if (navEmail && user?.email) {
+        navEmail.textContent = user.email;
+    }
+    const counterInput = document.getElementById('expo-counter-name');
+    if (counterInput) {
+        const savedCounter = localStorage.getItem('ecil_expo_counter_name');
+        counterInput.value = savedCounter || (user?.email ? user.email.split('@')[0] : 'Counter 1');
+        counterInput.addEventListener('input', () => {
+            localStorage.setItem('ecil_expo_counter_name', counterInput.value.trim());
+        });
+    }
+
     if (!isDashboardLoaded) {
         isDashboardLoaded = true;
         loadDashboardData();
@@ -228,14 +242,31 @@ const tabContents = document.querySelectorAll('.tab-content');
 
 tabs.forEach(tab => {
     tab.addEventListener('click', () => {
-        // Reset styles
-        tabs.forEach(t => { t.classList.remove('bg-orange-50', 'text-[#F97316]'); t.classList.add('text-gray-600'); });
+        const targetTab = tab.dataset.tab;
+        // Reset styles across mobile + desktop buttons
+        tabs.forEach(t => {
+            t.classList.remove('bg-orange-50', 'text-[#F97316]', 'bg-[#F97316]', 'text-white');
+            if (t.parentElement && t.parentElement.classList.contains('overflow-x-auto')) {
+                t.classList.add('bg-gray-100', 'text-gray-700');
+            } else {
+                t.classList.add('text-gray-600');
+            }
+        });
         tabContents.forEach(c => c.classList.add('hidden'));
-        
-        // Active style
-        tab.classList.add('bg-orange-50', 'text-[#F97316]');
-        tab.classList.remove('text-gray-600');
-        document.getElementById('tab-' + tab.dataset.tab).classList.remove('hidden');
+
+        // Active style for matching tab buttons (mobile + desktop)
+        document.querySelectorAll(`[data-tab="${targetTab}"]`).forEach(matchingBtn => {
+            if (matchingBtn.parentElement && matchingBtn.parentElement.classList.contains('overflow-x-auto')) {
+                matchingBtn.classList.remove('bg-gray-100', 'text-gray-700');
+                matchingBtn.classList.add('bg-[#F97316]', 'text-white');
+            } else {
+                matchingBtn.classList.remove('text-gray-600');
+                matchingBtn.classList.add('bg-orange-50', 'text-[#F97316]');
+            }
+        });
+
+        const targetContent = document.getElementById('tab-' + targetTab);
+        if (targetContent) targetContent.classList.remove('hidden');
     });
 });
 
@@ -485,6 +516,7 @@ window.deleteAlbum = async (albumName) => {
 
 // Override original loadDashboardData to load our specific lists
 function loadDashboardData() {
+    loadBibExpoRunners();
     loadEvents();
     loadMerch();
     loadGallery();
@@ -1207,6 +1239,7 @@ window.openEditRunnerModal = function(regId, eventId) {
 // Hook into tab switching to load events
 document.querySelectorAll('[data-tab]').forEach(btn => {
     btn.addEventListener('click', () => {
+        if (btn.dataset.tab === 'bib-expo' && !bibExpoLoadedOnce) loadBibExpoRunners();
         if (btn.dataset.tab === 'attendance') loadAttendanceEvents();
         if (btn.dataset.tab === 'users') loadUsers();
     });
@@ -1283,9 +1316,1071 @@ async function toggleAdmin(userId, makeAdmin) {
     }
 }
 
+// ==========================================
+// BIB EXPO DESK MODULE (CLIENT-SIDE PARSE + REALTIME MULTI-COUNTER)
+// ==========================================
+let bibExpoRunners = [];
+let bibExpoLoadedOnce = false;
+let bibExpoStatusFilter = 'all';
+let bibExpoDisplayLimit = 100;
+let bibExpoRealtimeChannel = null;
+let parsedBibImportRows = [];
+let bibExpoToastTimer = null;
 
+const BIB_SETUP_SQL = `-- ============================================================
+-- ECIL Runners: BIB Expo Desk & Simultaneous Collection Setup
+-- Run this once in Supabase Dashboard -> SQL Editor
+-- ============================================================
 
+CREATE TABLE IF NOT EXISTS public.bib_expo_runners (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    bib_number TEXT UNIQUE NOT NULL,
+    regn_ref TEXT,
+    registration_date TEXT,
+    first_name TEXT,
+    last_name TEXT,
+    full_name TEXT NOT NULL,
+    email TEXT,
+    phone TEXT,
+    gender TEXT,
+    dob TEXT,
+    race TEXT NOT NULL DEFAULT '5K FUN RUN',
+    bib_name TEXT,
+    tshirt_size TEXT,
+    blood_group TEXT,
+    emergency_contact_name TEXT,
+    emergency_phone TEXT,
+    running_group TEXT,
+    total_paid TEXT,
+    discount_amount TEXT,
+    coupon_code TEXT,
+    bib_collected BOOLEAN NOT NULL DEFAULT FALSE,
+    bib_collected_at TIMESTAMPTZ,
+    bib_collected_by TEXT,
+    notes TEXT,
+    created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+    updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
 
+CREATE INDEX IF NOT EXISTS idx_bib_expo_bib_number ON public.bib_expo_runners (bib_number);
+CREATE INDEX IF NOT EXISTS idx_bib_expo_phone ON public.bib_expo_runners (phone);
+CREATE INDEX IF NOT EXISTS idx_bib_expo_race ON public.bib_expo_runners (race);
+CREATE INDEX IF NOT EXISTS idx_bib_expo_collected ON public.bib_expo_runners (bib_collected);
 
+ALTER TABLE public.bib_expo_runners ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Admins full access to bib_expo_runners" ON public.bib_expo_runners;
+
+CREATE POLICY "Admins full access to bib_expo_runners"
+ON public.bib_expo_runners
+FOR ALL
+TO authenticated
+USING (
+    lower(coalesce(auth.jwt() ->> 'email', '')) IN ('veer.pavan@gmail.com', 'sreedivya1901@gmail.com')
+    OR EXISTS (
+        SELECT 1 FROM public.profiles
+        WHERE id = auth.uid()
+          AND (is_admin = true OR super_admin = true)
+    )
+)
+WITH CHECK (
+    lower(coalesce(auth.jwt() ->> 'email', '')) IN ('veer.pavan@gmail.com', 'sreedivya1901@gmail.com')
+    OR EXISTS (
+        SELECT 1 FROM public.profiles
+        WHERE id = auth.uid()
+          AND (is_admin = true OR super_admin = true)
+    )
+);
+
+GRANT ALL ON public.bib_expo_runners TO authenticated;
+GRANT ALL ON public.bib_expo_runners TO service_role;
+
+ALTER TABLE public.bib_expo_runners REPLICA IDENTITY FULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_publication_tables
+        WHERE pubname = 'supabase_realtime'
+          AND schemaname = 'public'
+          AND tablename = 'bib_expo_runners'
+    ) THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.bib_expo_runners;
+    END IF;
+END $$;`;
+
+function escapeBibHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function getExpoCounterName() {
+    const input = document.getElementById('expo-counter-name');
+    const val = input ? input.value.trim() : '';
+    if (val) return val;
+    const saved = localStorage.getItem('ecil_expo_counter_name');
+    if (saved) return saved;
+    const emailEl = document.getElementById('nav-admin-email');
+    if (emailEl && emailEl.textContent) return emailEl.textContent.split('@')[0];
+    return 'Expo Counter';
+}
+
+function showBibSyncToast(msg, isError = false) {
+    const toast = document.getElementById('bib-sync-toast');
+    if (!toast) return;
+    toast.textContent = msg;
+    toast.className = `text-xs font-bold ${isError ? 'text-red-600' : 'text-green-700'}`;
+    if (bibExpoToastTimer) clearTimeout(bibExpoToastTimer);
+    bibExpoToastTimer = setTimeout(() => {
+        toast.textContent = '';
+    }, 5000);
+}
+
+async function copyBibSetupSQL() {
+    try {
+        await navigator.clipboard.writeText(BIB_SETUP_SQL);
+        alert('Setup SQL copied to clipboard!\n\nOpen Supabase Dashboard -> SQL Editor -> New Query, paste and click Run, then click Refresh here.');
+    } catch (err) {
+        console.error('Clipboard copy failed:', err);
+        prompt('Copy this SQL and run it in Supabase Dashboard -> SQL Editor:', BIB_SETUP_SQL);
+    }
+}
+
+async function loadBibExpoRunners() {
+    const listEl = document.getElementById('bib-expo-list');
+    const noticeEl = document.getElementById('bib-expo-setup-notice');
+    if (listEl && !bibExpoLoadedOnce) {
+        listEl.innerHTML = `<div class="bg-white rounded-2xl border border-gray-200 p-10 text-center text-gray-500 text-sm"><i class="fas fa-spinner fa-spin mr-2"></i> Loading BIB Expo roster...</div>`;
+    }
+
+    try {
+        let allRows = [];
+        let from = 0;
+        const pageSize = 1000;
+
+        while (true) {
+            const { data, error } = await supabaseClient
+                .from('bib_expo_runners')
+                .select('*')
+                .order('bib_number', { ascending: true })
+                .range(from, from + pageSize - 1);
+
+            if (error) {
+                const msg = (error.message || '').toLowerCase();
+                if (error.code === '42P01' || error.code === 'PGRST205' || msg.includes('does not exist') || msg.includes('could not find the table')) {
+                    if (noticeEl) noticeEl.classList.remove('hidden');
+                    if (listEl) {
+                        listEl.innerHTML = `
+                            <div class="bg-white rounded-2xl border border-amber-200 p-8 text-center space-y-3">
+                                <i class="fas fa-database text-3xl text-amber-500"></i>
+                                <h3 class="text-lg font-bold text-gray-900">Database Table Not Created Yet</h3>
+                                <p class="text-sm text-gray-600 max-w-lg mx-auto">Click <strong>Copy Setup SQL</strong> above, paste it in your Supabase SQL Editor, click <strong>Run</strong>, and then press <strong>Refresh</strong>.</p>
+                            </div>
+                        `;
+                    }
+                    return;
+                }
+                throw error;
+            }
+
+            if (data && data.length > 0) {
+                allRows = allRows.concat(data);
+            }
+            if (!data || data.length < pageSize) break;
+            from += pageSize;
+        }
+
+        if (noticeEl) noticeEl.classList.add('hidden');
+        allRows.sort((a, b) => String(a.bib_number || '').localeCompare(String(b.bib_number || ''), undefined, { numeric: true, sensitivity: 'base' }));
+        bibExpoRunners = allRows;
+        bibExpoLoadedOnce = true;
+        updateBibExpoKPIs();
+        renderBibExpoList();
+        subscribeBibExpoRealtime();
+    } catch (err) {
+        console.error('Error loading bib_expo_runners:', err);
+        if (listEl) {
+            listEl.innerHTML = `<div class="bg-red-50 border border-red-200 rounded-2xl p-6 text-center text-red-700 text-sm font-semibold">Error loading BIB Expo roster: ${escapeBibHtml(err.message || String(err))}</div>`;
+        }
+    }
+}
+
+function subscribeBibExpoRealtime() {
+    if (bibExpoRealtimeChannel) return;
+    const badge = document.getElementById('expo-realtime-badge');
+
+    bibExpoRealtimeChannel = supabaseClient
+        .channel('bib-expo-sync')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'bib_expo_runners' }, (payload) => {
+            const eventType = payload.eventType;
+            if (eventType === 'INSERT' && payload.new) {
+                const idx = bibExpoRunners.findIndex(r => r.id === payload.new.id || r.bib_number === payload.new.bib_number);
+                if (idx >= 0) bibExpoRunners[idx] = payload.new;
+                else bibExpoRunners.push(payload.new);
+                bibExpoRunners.sort((a, b) => String(a.bib_number || '').localeCompare(String(b.bib_number || ''), undefined, { numeric: true, sensitivity: 'base' }));
+            } else if (eventType === 'UPDATE' && payload.new) {
+                const idx = bibExpoRunners.findIndex(r => r.id === payload.new.id);
+                if (idx >= 0) bibExpoRunners[idx] = payload.new;
+                else bibExpoRunners.push(payload.new);
+                if (payload.new.bib_collected) {
+                    showBibSyncToast(`Live Sync: BIB ${payload.new.bib_number} collected (${payload.new.bib_collected_by || 'Counter'})`);
+                } else {
+                    showBibSyncToast(`Live Sync: BIB ${payload.new.bib_number} updated`);
+                }
+            } else if (eventType === 'DELETE' && payload.old) {
+                bibExpoRunners = bibExpoRunners.filter(r => r.id !== payload.old.id);
+            }
+            updateBibExpoKPIs();
+            renderBibExpoList();
+        })
+        .subscribe((status) => {
+            if (!badge) return;
+            if (status === 'SUBSCRIBED') {
+                badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-green-100 text-green-700 border border-green-200';
+                badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span> LIVE SYNC ON';
+            } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+                badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200';
+                badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-500"></span> SYNC RETRYING';
+            }
+        });
+}
+
+function updateBibExpoKPIs() {
+    const total = bibExpoRunners.length;
+    const collected = bibExpoRunners.filter(r => r.bib_collected).length;
+    const pending = total - collected;
+    const pct = total > 0 ? Math.round((collected / total) * 100) : 0;
+
+    let count21k = 0;
+    let count10k = 0;
+    let count5k = 0;
+    bibExpoRunners.forEach(r => {
+        const race = String(r.race || '').toUpperCase();
+        if (race.includes('21.1') || race.includes('21K')) count21k++;
+        else if (race.includes('10K')) count10k++;
+        else count5k++;
+    });
+
+    const kpiTotal = document.getElementById('kpi-total');
+    const kpiBreakdown = document.getElementById('kpi-race-breakdown');
+    const kpiCollected = document.getElementById('kpi-collected');
+    const kpiCollectedPct = document.getElementById('kpi-collected-pct');
+    const kpiBar = document.getElementById('kpi-progress-bar');
+    const kpiPending = document.getElementById('kpi-pending');
+
+    if (kpiTotal) kpiTotal.textContent = total;
+    if (kpiBreakdown) kpiBreakdown.textContent = `21.1K: ${count21k} • 10K: ${count10k} • 5K: ${count5k}`;
+    if (kpiCollected) kpiCollected.textContent = collected;
+    if (kpiCollectedPct) kpiCollectedPct.textContent = `(${pct}%)`;
+    if (kpiBar) kpiBar.style.width = `${pct}%`;
+    if (kpiPending) kpiPending.textContent = pending;
+}
+
+function onBibSearchChange() {
+    const input = document.getElementById('bib-search-input');
+    const clearBtn = document.getElementById('bib-search-clear');
+    if (clearBtn) {
+        clearBtn.classList.toggle('hidden', !(input && input.value.length > 0));
+    }
+    bibExpoDisplayLimit = 100;
+    renderBibExpoList();
+}
+
+function clearBibSearch() {
+    const input = document.getElementById('bib-search-input');
+    if (input) {
+        input.value = '';
+        input.focus();
+    }
+    onBibSearchChange();
+}
+
+function setBibStatusFilter(status) {
+    bibExpoStatusFilter = status;
+    bibExpoDisplayLimit = 100;
+
+    const allBtn = document.getElementById('pill-status-all');
+    const pendBtn = document.getElementById('pill-status-pending');
+    const collBtn = document.getElementById('pill-status-collected');
+
+    const inactive = 'px-3.5 py-1.5 rounded-full text-xs font-bold bg-gray-100 text-gray-600 hover:bg-gray-200 cursor-pointer transition-colors';
+    if (allBtn) allBtn.className = status === 'all' ? 'px-3.5 py-1.5 rounded-full text-xs font-bold bg-gray-900 text-white cursor-pointer transition-colors' : inactive;
+    if (pendBtn) pendBtn.className = status === 'pending' ? 'px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#F97316] text-white cursor-pointer transition-colors' : inactive;
+    if (collBtn) collBtn.className = status === 'collected' ? 'px-3.5 py-1.5 rounded-full text-xs font-bold bg-green-600 text-white cursor-pointer transition-colors' : inactive;
+
+    renderBibExpoList();
+}
+
+function showMoreBibRunners() {
+    bibExpoDisplayLimit += 100;
+    renderBibExpoList();
+}
+
+function formatCollectedTime(iso) {
+    if (!iso) return '';
+    try {
+        return new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+    } catch (_) {
+        return iso;
+    }
+}
+
+function renderBibExpoList() {
+    const listEl = document.getElementById('bib-expo-list');
+    if (!listEl) return;
+
+    const searchRaw = (document.getElementById('bib-search-input')?.value || '').trim().toLowerCase();
+    const raceFilter = document.getElementById('bib-filter-race')?.value || 'all';
+    const sizeFilter = document.getElementById('bib-filter-size')?.value || 'all';
+    const digitsOnlySearch = searchRaw.replace(/\D/g, '');
+
+    const filtered = bibExpoRunners.filter(r => {
+        if (bibExpoStatusFilter === 'pending' && r.bib_collected) return false;
+        if (bibExpoStatusFilter === 'collected' && !r.bib_collected) return false;
+
+        if (raceFilter !== 'all') {
+            const raceStr = String(r.race || '').toUpperCase();
+            if (!raceStr.includes(raceFilter)) return false;
+        }
+
+        if (sizeFilter !== 'all') {
+            const sz = String(r.tshirt_size || '').trim().toUpperCase();
+            if (sizeFilter === 'NA') {
+                if (sz && sz !== 'NA' && sz !== 'N/A' && sz !== 'NO SHIRT' && sz !== '-') return false;
+            } else if (sz !== sizeFilter) {
+                return false;
+            }
+        }
+
+        if (searchRaw) {
+            const bibMatch = String(r.bib_number || '').toLowerCase().includes(searchRaw);
+            const nameMatch = String(r.full_name || '').toLowerCase().includes(searchRaw);
+            const bibNameMatch = String(r.bib_name || '').toLowerCase().includes(searchRaw);
+            const phoneStr = String(r.phone || '').toLowerCase();
+            const ePhoneStr = String(r.emergency_phone || '').toLowerCase();
+            const phoneMatch = phoneStr.includes(searchRaw) || ePhoneStr.includes(searchRaw) ||
+                (digitsOnlySearch.length >= 3 && (phoneStr.replace(/\D/g, '').includes(digitsOnlySearch) || ePhoneStr.replace(/\D/g, '').includes(digitsOnlySearch)));
+            const regnMatch = String(r.regn_ref || '').toLowerCase().includes(searchRaw);
+            const groupMatch = String(r.running_group || '').toLowerCase().includes(searchRaw);
+
+            if (!bibMatch && !nameMatch && !bibNameMatch && !phoneMatch && !regnMatch && !groupMatch) {
+                return false;
+            }
+        }
+        return true;
+    });
+
+    const kpiShowing = document.getElementById('kpi-showing');
+    if (kpiShowing) kpiShowing.textContent = filtered.length;
+
+    if (bibExpoRunners.length === 0) {
+        listEl.innerHTML = `
+            <div class="bg-white rounded-2xl border border-dashed border-gray-300 p-10 text-center space-y-3">
+                <i class="fas fa-file-upload text-4xl text-orange-400"></i>
+                <h3 class="text-lg font-bold text-gray-900">No Runners in BIB Expo Desk Yet</h3>
+                <p class="text-sm text-gray-500 max-w-md mx-auto">Click <strong>Upload IQ301 CSV / Excel</strong> above to load the runner sheet in seconds.</p>
+                <button onclick="openBibUploadModal()" class="mt-2 bg-[#F97316] hover:bg-orange-600 text-white px-5 py-2.5 rounded-xl text-sm font-bold transition-colors cursor-pointer">
+                    <i class="fas fa-file-upload mr-1.5"></i> Upload Runner Sheet
+                </button>
+            </div>
+        `;
+        return;
+    }
+
+    if (filtered.length === 0) {
+        listEl.innerHTML = `
+            <div class="bg-white rounded-2xl border border-gray-200 p-10 text-center space-y-2">
+                <i class="fas fa-search text-3xl text-gray-300"></i>
+                <p class="text-base font-bold text-gray-700">No matching runners found</p>
+                <p class="text-xs text-gray-500">Try searching by partial phone number, BIB number, or clearing active filters.</p>
+            </div>
+        `;
+        return;
+    }
+
+    const visible = filtered.slice(0, bibExpoDisplayLimit);
+    const cardsHtml = visible.map(r => {
+        const isCollected = !!r.bib_collected;
+        const raceUpper = String(r.race || '').toUpperCase();
+        const raceBadgeCls = raceUpper.includes('21.1')
+            ? 'bg-purple-100 text-purple-800 border-purple-200'
+            : raceUpper.includes('10K')
+                ? 'bg-blue-100 text-blue-800 border-blue-200'
+                : 'bg-teal-100 text-teal-800 border-teal-200';
+        const tshirt = r.tshirt_size && r.tshirt_size !== '-' ? r.tshirt_size : 'N/A';
+        const phoneDisplay = r.phone || (r.emergency_phone ? `${r.emergency_phone} (Emerg)` : 'No Phone');
+
+        return `
+            <div class="bg-white rounded-2xl border ${isCollected ? 'border-green-300 bg-green-50/30' : 'border-gray-200 hover:border-orange-300'} p-4 shadow-sm transition-all flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div class="flex items-start gap-3.5 min-w-0 flex-1">
+                    <div class="shrink-0 w-20 sm:w-24 py-2.5 px-2 rounded-xl text-center border ${isCollected ? 'bg-green-600 text-white border-green-700' : 'bg-gray-900 text-white border-gray-800'}">
+                        <div class="text-[10px] uppercase tracking-wider opacity-75 font-bold">BIB</div>
+                        <div class="text-lg sm:text-xl font-black font-mono leading-tight">${escapeBibHtml(r.bib_number)}</div>
+                    </div>
+
+                    <div class="min-w-0 flex-1 space-y-1.5">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h3 class="text-base sm:text-lg font-extrabold text-gray-900 truncate">${escapeBibHtml(r.full_name)}</h3>
+                            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${raceBadgeCls}">${escapeBibHtml(r.race)}</span>
+                            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-orange-100 text-orange-800 border border-orange-200">
+                                <i class="fas fa-tshirt mr-1"></i>${escapeBibHtml(tshirt)}
+                            </span>
+                            ${r.gender ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gray-100 text-gray-600">${escapeBibHtml(r.gender)}</span>` : ''}
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-600">
+                            <span class="font-semibold text-gray-800"><i class="fas fa-phone-alt text-gray-400 mr-1"></i>${escapeBibHtml(phoneDisplay)}</span>
+                            ${r.bib_name ? `<span><i class="fas fa-id-badge text-gray-400 mr-1"></i>Bib Name: <strong>${escapeBibHtml(r.bib_name)}</strong></span>` : ''}
+                            ${r.running_group ? `<span><i class="fas fa-users text-gray-400 mr-1"></i>${escapeBibHtml(r.running_group)}</span>` : ''}
+                            ${r.blood_group ? `<span class="text-red-700 font-semibold"><i class="fas fa-tint mr-1"></i>${escapeBibHtml(r.blood_group)}</span>` : ''}
+                            ${r.regn_ref ? `<span class="text-gray-400 font-mono">Ref: ${escapeBibHtml(r.regn_ref)}</span>` : ''}
+                        </div>
+
+                        ${isCollected ? `
+                            <div class="inline-flex flex-wrap items-center gap-2 text-xs font-bold text-green-700 bg-green-100 px-3 py-1 rounded-lg mt-1">
+                                <i class="fas fa-check-circle"></i>
+                                <span>Collected by <strong>${escapeBibHtml(r.bib_collected_by || 'Counter')}</strong> • ${escapeBibHtml(formatCollectedTime(r.bib_collected_at))}</span>
+                            </div>
+                        ` : ''}
+                        ${r.notes ? `<div class="text-xs text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg inline-block mt-1"><i class="fas fa-sticky-note mr-1"></i>${escapeBibHtml(r.notes)}</div>` : ''}
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2 shrink-0 justify-end border-t md:border-t-0 pt-3 md:pt-0">
+                    <button onclick="openEditBibRunnerModal('${r.id}')" class="px-3 py-2.5 rounded-xl border border-gray-300 text-xs font-bold text-gray-700 hover:bg-gray-100 transition-colors cursor-pointer" title="Edit Details / Notes">
+                        <i class="fas fa-edit"></i>
+                    </button>
+                    ${isCollected ? `
+                        <button onclick="unmarkBibCollected('${r.id}')" class="px-4 py-2.5 rounded-xl bg-white border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold transition-colors cursor-pointer">
+                            <i class="fas fa-undo mr-1"></i> Undo
+                        </button>
+                    ` : `
+                        <button onclick="markBibCollected('${r.id}')" class="flex-1 md:flex-none px-5 py-2.5 rounded-xl bg-green-600 hover:bg-green-700 active:scale-[0.98] text-white text-sm font-extrabold shadow-sm transition-all cursor-pointer">
+                            <i class="fas fa-check mr-1.5"></i> Mark Collected
+                        </button>
+                    `}
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    const showMoreHtml = filtered.length > bibExpoDisplayLimit
+        ? `<div class="text-center pt-2">
+                <button onclick="showMoreBibRunners()" class="px-6 py-2.5 rounded-xl bg-white border border-gray-300 text-sm font-bold text-gray-700 hover:bg-gray-50 shadow-sm cursor-pointer">
+                    Show Next 100 Runners (${visible.length} of ${filtered.length} shown)
+                </button>
+           </div>`
+        : '';
+
+    listEl.innerHTML = cardsHtml + showMoreHtml;
+}
+
+async function markBibCollected(id) {
+    const runner = bibExpoRunners.find(r => r.id === id);
+    if (!runner) return;
+
+    const counterName = getExpoCounterName();
+    const nowIso = new Date().toISOString();
+
+    const { data, error } = await supabaseClient
+        .from('bib_expo_runners')
+        .update({
+            bib_collected: true,
+            bib_collected_at: nowIso,
+            bib_collected_by: counterName,
+            updated_at: nowIso
+        })
+        .eq('id', id)
+        .eq('bib_collected', false)
+        .select();
+
+    if (error) {
+        alert('Error marking BIB collected: ' + error.message);
+        return;
+    }
+
+    if (!data || data.length === 0) {
+        const { data: latest } = await supabaseClient
+            .from('bib_expo_runners')
+            .select('*')
+            .eq('id', id)
+            .single();
+
+        if (latest) {
+            const idx = bibExpoRunners.findIndex(r => r.id === id);
+            if (idx >= 0) bibExpoRunners[idx] = latest;
+            updateBibExpoKPIs();
+            renderBibExpoList();
+            alert(`Already collected!\n\nBIB ${latest.bib_number} (${latest.full_name}) was just marked collected by "${latest.bib_collected_by || 'another counter'}" at ${formatCollectedTime(latest.bib_collected_at)}.`);
+        }
+        return;
+    }
+
+    const updated = data[0];
+    const idx = bibExpoRunners.findIndex(r => r.id === id);
+    if (idx >= 0) bibExpoRunners[idx] = updated;
+    updateBibExpoKPIs();
+    renderBibExpoList();
+    showBibSyncToast(`BIB ${updated.bib_number} marked collected (${counterName})`);
+}
+
+async function unmarkBibCollected(id) {
+    const runner = bibExpoRunners.find(r => r.id === id);
+    if (!runner) return;
+    if (!confirm(`Revert collection status for BIB ${runner.bib_number} (${runner.full_name}) back to Pending Pickup?`)) return;
+
+    const nowIso = new Date().toISOString();
+    const { data, error } = await supabaseClient
+        .from('bib_expo_runners')
+        .update({
+            bib_collected: false,
+            bib_collected_at: null,
+            bib_collected_by: null,
+            updated_at: nowIso
+        })
+        .eq('id', id)
+        .select();
+
+    if (error) {
+        alert('Error reverting BIB status: ' + error.message);
+        return;
+    }
+    if (data && data[0]) {
+        const idx = bibExpoRunners.findIndex(r => r.id === id);
+        if (idx >= 0) bibExpoRunners[idx] = data[0];
+    }
+    updateBibExpoKPIs();
+    renderBibExpoList();
+    showBibSyncToast(`BIB ${runner.bib_number} reverted to Pending`);
+}
+
+function openEditBibRunnerModal(id) {
+    const runner = bibExpoRunners.find(r => r.id === id);
+    if (!runner) return;
+
+    document.getElementById('edit-modal-title').textContent = `Runner Details — BIB ${runner.bib_number}`;
+    document.getElementById('edit-modal-content').innerHTML = `
+        <form id="form-edit-bib-runner" class="space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 mb-1">BIB Number</label>
+                    <input type="text" value="${escapeBibHtml(runner.bib_number)}" disabled class="w-full border rounded-lg p-2.5 bg-gray-100 font-mono font-bold text-gray-700">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 mb-1">Category</label>
+                    <select id="eb-race" class="w-full border rounded-lg p-2.5 text-sm font-semibold">
+                        <option value="21.1K TIMED RUN" ${String(runner.race).includes('21.1') ? 'selected' : ''}>21.1K TIMED RUN</option>
+                        <option value="10K TIMED RUN" ${String(runner.race).includes('10K') ? 'selected' : ''}>10K TIMED RUN</option>
+                        <option value="5K FUN RUN" ${String(runner.race).includes('5K') ? 'selected' : ''}>5K FUN RUN</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 mb-1">Full Name *</label>
+                    <input type="text" id="eb-full-name" required value="${escapeBibHtml(runner.full_name)}" class="w-full border rounded-lg p-2.5 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 mb-1">Name Printed on BIB</label>
+                    <input type="text" id="eb-bib-name" value="${escapeBibHtml(runner.bib_name || '')}" class="w-full border rounded-lg p-2.5 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 mb-1">Phone Number</label>
+                    <input type="text" id="eb-phone" value="${escapeBibHtml(runner.phone || '')}" class="w-full border rounded-lg p-2.5 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 mb-1">T-Shirt Size</label>
+                    <input type="text" id="eb-size" value="${escapeBibHtml(runner.tshirt_size || '')}" class="w-full border rounded-lg p-2.5 text-sm uppercase">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 mb-1">Running Group / Club</label>
+                    <input type="text" id="eb-group" value="${escapeBibHtml(runner.running_group || '')}" class="w-full border rounded-lg p-2.5 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 mb-1">Emergency Phone</label>
+                    <input type="text" id="eb-eph" value="${escapeBibHtml(runner.emergency_phone || '')}" class="w-full border rounded-lg p-2.5 text-sm">
+                </div>
+            </div>
+            <div>
+                <label class="block text-xs font-bold text-gray-600 mb-1">Desk Notes (e.g. "Collected by friend Arjun", "Size swapped XL->L")</label>
+                <textarea id="eb-notes" rows="2" class="w-full border rounded-lg p-2.5 text-sm" placeholder="Optional handover note...">${escapeBibHtml(runner.notes || '')}</textarea>
+            </div>
+            <div class="flex justify-end gap-3 pt-2 border-t">
+                <button type="button" onclick="closeEditModal()" class="px-4 py-2 rounded-lg border text-sm font-bold text-gray-600 hover:bg-gray-50">Cancel</button>
+                <button type="submit" class="px-5 py-2 rounded-lg bg-[#F97316] text-white text-sm font-bold hover:bg-orange-600">Save Changes</button>
+            </div>
+        </form>
+    `;
+    document.getElementById('edit-modal').classList.remove('hidden');
+
+    document.getElementById('form-edit-bib-runner').onsubmit = async (e) => {
+        e.preventDefault();
+        const updates = {
+            race: document.getElementById('eb-race').value,
+            full_name: document.getElementById('eb-full-name').value.trim(),
+            bib_name: document.getElementById('eb-bib-name').value.trim(),
+            phone: document.getElementById('eb-phone').value.trim(),
+            tshirt_size: document.getElementById('eb-size').value.trim().toUpperCase(),
+            running_group: document.getElementById('eb-group').value.trim(),
+            emergency_phone: document.getElementById('eb-eph').value.trim(),
+            notes: document.getElementById('eb-notes').value.trim(),
+            updated_at: new Date().toISOString()
+        };
+        const { data, error } = await supabaseClient.from('bib_expo_runners').update(updates).eq('id', id).select();
+        if (error) {
+            alert('Failed to update runner: ' + error.message);
+            return;
+        }
+        if (data && data[0]) {
+            const idx = bibExpoRunners.findIndex(r => r.id === id);
+            if (idx >= 0) bibExpoRunners[idx] = data[0];
+        }
+        closeEditModal();
+        updateBibExpoKPIs();
+        renderBibExpoList();
+        showBibSyncToast(`Updated BIB ${runner.bib_number}`);
+    };
+}
+
+function openAddSpotRunnerModal() {
+    document.getElementById('edit-modal-title').textContent = 'Add Spot Registration Runner';
+    document.getElementById('edit-modal-content').innerHTML = `
+        <form id="form-spot-runner" class="space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 mb-1">BIB Number *</label>
+                    <input type="text" id="sr-bib" required placeholder="e.g. T241 or S001" class="w-full border rounded-lg p-2.5 text-sm font-mono uppercase">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 mb-1">Category *</label>
+                    <select id="sr-race" class="w-full border rounded-lg p-2.5 text-sm font-semibold">
+                        <option value="5K FUN RUN">5K FUN RUN</option>
+                        <option value="10K TIMED RUN">10K TIMED RUN</option>
+                        <option value="21.1K TIMED RUN">21.1K TIMED RUN</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 mb-1">Full Name *</label>
+                    <input type="text" id="sr-name" required class="w-full border rounded-lg p-2.5 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 mb-1">Phone Number *</label>
+                    <input type="text" id="sr-phone" required class="w-full border rounded-lg p-2.5 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 mb-1">Gender</label>
+                    <select id="sr-gender" class="w-full border rounded-lg p-2.5 text-sm">
+                        <option value="Male">Male</option>
+                        <option value="Female">Female</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-600 mb-1">T-Shirt Size</label>
+                    <select id="sr-size" class="w-full border rounded-lg p-2.5 text-sm">
+                        <option value="M">M</option>
+                        <option value="L">L</option>
+                        <option value="S">S</option>
+                        <option value="XL">XL</option>
+                        <option value="XXL">XXL</option>
+                        <option value="XS">XS</option>
+                        <option value="3XL">3XL</option>
+                        <option value="NA">NA</option>
+                    </select>
+                </div>
+            </div>
+            <div>
+                <label class="flex items-center gap-2 text-sm font-bold text-green-700 cursor-pointer">
+                    <input type="checkbox" id="sr-collected" checked class="w-4 h-4 accent-green-600">
+                    Mark BIB as Collected right now (${escapeBibHtml(getExpoCounterName())})
+                </label>
+            </div>
+            <div class="flex justify-end gap-3 pt-2 border-t">
+                <button type="button" onclick="closeEditModal()" class="px-4 py-2 rounded-lg border text-sm font-bold text-gray-600">Cancel</button>
+                <button type="submit" class="px-5 py-2 rounded-lg bg-[#F97316] text-white text-sm font-bold hover:bg-orange-600">Add Runner</button>
+            </div>
+        </form>
+    `;
+    document.getElementById('edit-modal').classList.remove('hidden');
+
+    document.getElementById('form-spot-runner').onsubmit = async (e) => {
+        e.preventDefault();
+        const collectedNow = document.getElementById('sr-collected').checked;
+        const nowIso = new Date().toISOString();
+        const row = {
+            bib_number: document.getElementById('sr-bib').value.trim().toUpperCase(),
+            regn_ref: 'SPOT',
+            full_name: document.getElementById('sr-name').value.trim(),
+            bib_name: document.getElementById('sr-name').value.trim(),
+            phone: document.getElementById('sr-phone').value.trim(),
+            gender: document.getElementById('sr-gender').value,
+            race: document.getElementById('sr-race').value,
+            tshirt_size: document.getElementById('sr-size').value,
+            bib_collected: collectedNow,
+            bib_collected_at: collectedNow ? nowIso : null,
+            bib_collected_by: collectedNow ? getExpoCounterName() : null,
+            updated_at: nowIso
+        };
+
+        const { data, error } = await supabaseClient.from('bib_expo_runners').insert([row]).select();
+        if (error) {
+            alert('Error adding spot runner: ' + error.message);
+            return;
+        }
+        if (data && data[0]) {
+            bibExpoRunners.push(data[0]);
+            bibExpoRunners.sort((a, b) => String(a.bib_number || '').localeCompare(String(b.bib_number || ''), undefined, { numeric: true, sensitivity: 'base' }));
+        }
+        closeEditModal();
+        updateBibExpoKPIs();
+        renderBibExpoList();
+        showBibSyncToast(`Spot runner ${row.bib_number} added`);
+    };
+}
+
+function openBibUploadModal() {
+    parsedBibImportRows = [];
+    const modal = document.getElementById('bib-upload-modal');
+    const fileInput = document.getElementById('bib-upload-file');
+    const previewEl = document.getElementById('bib-upload-preview');
+    const progressEl = document.getElementById('bib-upload-progress');
+    const startBtn = document.getElementById('btn-start-bib-import');
+
+    if (fileInput) {
+        fileInput.value = '';
+        fileInput.onchange = handleBibFileSelected;
+    }
+    if (previewEl) {
+        previewEl.classList.add('hidden');
+        previewEl.innerHTML = '';
+    }
+    if (progressEl) progressEl.classList.add('hidden');
+    if (startBtn) startBtn.disabled = true;
+    if (modal) modal.classList.remove('hidden');
+}
+
+function closeBibUploadModal() {
+    const modal = document.getElementById('bib-upload-modal');
+    if (modal) modal.classList.add('hidden');
+}
+
+function normalizeBibGender(val) {
+    const g = String(val || '').trim().toUpperCase();
+    if (g === 'M' || g === 'MALE') return 'Male';
+    if (g === 'F' || g === 'FEMALE') return 'Female';
+    return String(val || '').trim();
+}
+
+function formatBibExcelDate(val, includeTime = false) {
+    if (val === null || val === undefined || val === '') return null;
+    if (typeof val === 'number' || /^\d+(\.\d+)?$/.test(String(val).trim())) {
+        const num = Number(val);
+        if (num > 1000 && num < 80000 && typeof XLSX !== 'undefined' && XLSX.SSF && XLSX.SSF.parse_date_code) {
+            const d = XLSX.SSF.parse_date_code(num);
+            if (d && d.y && d.m && d.d) {
+                const dd = String(d.d).padStart(2, '0');
+                const mm = String(d.m).padStart(2, '0');
+                const yyyy = String(d.y);
+                if (includeTime && (d.H || d.M)) {
+                    const hh = String(d.H || 0).padStart(2, '0');
+                    const mi = String(d.M || 0).padStart(2, '0');
+                    return `${dd}-${mm}-${yyyy} ${hh}:${mi}`;
+                }
+                return `${dd}-${mm}-${yyyy}`;
+            }
+        }
+    }
+    return String(val).trim() || null;
+}
+
+function cleanBibPhone(val) {
+    if (!val) return '';
+    return String(val).trim().replace(/\.0$/, '');
+}
+
+function parseIQ301RowsMatrix(matrix) {
+    let headerIdx = -1;
+    let colMap = {};
+
+    for (let i = 0; i < Math.min(matrix.length, 40); i++) {
+        const row = matrix[i];
+        if (!Array.isArray(row)) continue;
+        const normalized = row.map(c => String(c || '').trim().toLowerCase());
+        const bibCol = normalized.findIndex(c => c === 'bib number' || c === 'bib_number' || c === 'bib no' || c === 'bib');
+        const nameCol = normalized.findIndex(c => c === 'full name' || c === 'full_name' || c === 'name');
+        if (bibCol !== -1 && nameCol !== -1) {
+            headerIdx = i;
+            normalized.forEach((h, idx) => {
+                if (h && colMap[h] === undefined) colMap[h] = idx;
+            });
+            break;
+        }
+    }
+
+    if (headerIdx === -1) {
+        throw new Error('Could not find "BIB Number" and "Full Name" header columns in this file.');
+    }
+
+    const getVal = (row, ...aliases) => {
+        for (const a of aliases) {
+            const idx = colMap[a];
+            if (idx !== undefined && row[idx] !== undefined && row[idx] !== null) {
+                const s = String(row[idx]).trim();
+                if (s !== '') return s;
+            }
+        }
+        return '';
+    };
+
+    const getRaw = (row, ...aliases) => {
+        for (const a of aliases) {
+            const idx = colMap[a];
+            if (idx !== undefined && row[idx] !== undefined && row[idx] !== null && String(row[idx]).trim() !== '') {
+                return row[idx];
+            }
+        }
+        return '';
+    };
+
+    const byBib = new Map();
+    let skippedUnbibbed = 0;
+    let missingPhoneCount = 0;
+
+    for (let i = headerIdx + 1; i < matrix.length; i++) {
+        const row = matrix[i];
+        if (!Array.isArray(row) || row.every(c => String(c || '').trim() === '')) continue;
+
+        const bibRaw = getVal(row, 'bib number', 'bib_number', 'bib no', 'bib').toUpperCase();
+        const fullName = getVal(row, 'full name', 'full_name', 'name');
+        if (!bibRaw || !fullName || /^\d{6,}$/.test(bibRaw) || fullName.includes('@')) {
+            if (fullName || bibRaw || getVal(row, 'regn ref', 'regn_ref')) skippedUnbibbed++;
+            continue;
+        }
+
+        const regnRef = getVal(row, 'regn ref', 'regn_ref');
+        let runningGroup = getVal(row, 'running group', 'running_group');
+        if (!runningGroup) {
+            if (regnRef.toLowerCase() === 'army') runningGroup = 'Army (Secunderabad)';
+            else if (regnRef.toLowerCase() === 'vuya') runningGroup = 'Vuya';
+        }
+
+        let bloodGroup = getVal(row, 'blood group', 'blood_group');
+        let totalPaid = getVal(row, 'total paid', 'total_paid');
+        if (totalPaid && !/^\d+(\.\d+)?$/.test(totalPaid)) {
+            if (!bloodGroup && totalPaid !== '-') {
+                bloodGroup = totalPaid;
+            }
+            totalPaid = '';
+        }
+
+        const phone = cleanBibPhone(getVal(row, 'phone number', 'phone', 'mobile'));
+        const emergencyPhone = cleanBibPhone(getVal(row, 'e phone', 'emergency_phone', 'emergency phone'));
+        if (!phone && !emergencyPhone) missingPhoneCount++;
+
+        const firstName = getVal(row, 'first name', 'first_name');
+        const lastName = getVal(row, 'last name', 'last_name');
+        const raceRaw = getVal(row, 'race', 'category') || '5K FUN RUN';
+
+        // Omit bib_collected fields so existing handover progress is preserved on upsert
+        byBib.set(bibRaw, {
+            bib_number: bibRaw,
+            regn_ref: regnRef || null,
+            registration_date: formatBibExcelDate(getRaw(row, 'regn date', 'registration date', 'registration_date'), true),
+            first_name: firstName || null,
+            last_name: lastName || null,
+            full_name: fullName,
+            email: getVal(row, 'email', 'e-mail id', 'email id') || null,
+            phone: phone || null,
+            gender: normalizeBibGender(getVal(row, 'gender')) || null,
+            dob: formatBibExcelDate(getRaw(row, 'dob'), false),
+            race: raceRaw.toUpperCase(),
+            bib_name: getVal(row, 'bib name', 'bib_name') || fullName,
+            tshirt_size: getVal(row, 'tshirt size', 'tshirt_size', 't-shirt size', 't size', 'size').toUpperCase() || null,
+            blood_group: bloodGroup || null,
+            emergency_contact_name: getVal(row, 'e name', 'emergency_contact_name', 'emergency contact name', 'emergency contact', 'emergency contact no') || null,
+            emergency_phone: emergencyPhone || null,
+            running_group: runningGroup || null,
+            total_paid: totalPaid || null,
+            discount_amount: getVal(row, 'disc', 'discount amount', 'discount_amount') || null,
+            coupon_code: getVal(row, 'coupon code', 'coupon_code') || null,
+            updated_at: new Date().toISOString()
+        });
+    }
+
+    return {
+        rows: Array.from(byBib.values()),
+        skippedUnbibbed,
+        missingPhoneCount
+    };
+}
+
+async function handleBibFileSelected(e) {
+    const file = e.target.files?.[0];
+    const previewEl = document.getElementById('bib-upload-preview');
+    const startBtn = document.getElementById('btn-start-bib-import');
+    parsedBibImportRows = [];
+    if (startBtn) startBtn.disabled = true;
+    if (!file) return;
+
+    if (typeof XLSX === 'undefined') {
+        alert('SheetJS parser library failed to load. Please refresh the page and check your internet connection.');
+        return;
+    }
+
+    try {
+        const buffer = await file.arrayBuffer();
+        const workbook = XLSX.read(buffer, { type: 'array' });
+
+        let parsedResult = null;
+        let matchedSheetName = workbook.SheetNames[0];
+        let lastErr = null;
+
+        for (const sheetName of workbook.SheetNames) {
+            const sheet = workbook.Sheets[sheetName];
+            const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+            try {
+                parsedResult = parseIQ301RowsMatrix(matrix);
+                matchedSheetName = sheetName;
+                break;
+            } catch (sheetErr) {
+                lastErr = sheetErr;
+            }
+        }
+
+        if (!parsedResult) {
+            throw lastErr || new Error('Could not find "BIB Number" and "Full Name" header columns in any sheet.');
+        }
+
+        const { rows, skippedUnbibbed, missingPhoneCount } = parsedResult;
+        parsedBibImportRows = rows;
+
+        const r21 = rows.filter(r => r.race.includes('21.1')).length;
+        const r10 = rows.filter(r => r.race.includes('10K')).length;
+        const r5 = rows.length - r21 - r10;
+
+        if (previewEl) {
+            previewEl.classList.remove('hidden');
+            previewEl.innerHTML = `
+                <div class="font-bold text-gray-900 flex flex-wrap items-center gap-2">
+                    <i class="fas fa-check-circle text-green-600"></i>
+                    Parsed <strong>${rows.length}</strong> unique BIB records from <code>${escapeBibHtml(file.name)}</code>
+                    ${workbook.SheetNames.length > 1 ? `<span class="text-xs font-normal text-gray-500">(Sheet: ${escapeBibHtml(matchedSheetName)})</span>` : ''}
+                </div>
+                <div class="grid grid-cols-3 gap-2 pt-1 text-xs">
+                    <div class="bg-purple-50 text-purple-800 px-2.5 py-1.5 rounded-lg font-bold">21.1K: ${r21}</div>
+                    <div class="bg-blue-50 text-blue-800 px-2.5 py-1.5 rounded-lg font-bold">10K: ${r10}</div>
+                    <div class="bg-teal-50 text-teal-800 px-2.5 py-1.5 rounded-lg font-bold">5K: ${r5}</div>
+                </div>
+                ${skippedUnbibbed > 0 ? `<div class="text-xs text-amber-700"><i class="fas fa-info-circle mr-1"></i>Skipped ${skippedUnbibbed} trailing/un-bibbed row(s) without a valid BIB Number.</div>` : ''}
+                ${missingPhoneCount > 0 ? `<div class="text-xs text-gray-500">Note: ${missingPhoneCount} runner(s) have no phone listed and can still be searched by Name or BIB #.</div>` : ''}
+            `;
+        }
+        if (startBtn && rows.length > 0) startBtn.disabled = false;
+    } catch (err) {
+        console.error('Parse error:', err);
+        if (previewEl) {
+            previewEl.classList.remove('hidden');
+            previewEl.innerHTML = `<div class="text-red-600 font-bold"><i class="fas fa-exclamation-triangle mr-1"></i> ${escapeBibHtml(err.message)}</div>`;
+        }
+    }
+}
+
+async function startBibImport() {
+    if (!parsedBibImportRows.length) return;
+    const startBtn = document.getElementById('btn-start-bib-import');
+    const progressEl = document.getElementById('bib-upload-progress');
+    const barEl = document.getElementById('bib-upload-progress-bar');
+    const pctEl = document.getElementById('bib-upload-pct');
+    const statusEl = document.getElementById('bib-upload-status');
+
+    if (startBtn) startBtn.disabled = true;
+    if (progressEl) progressEl.classList.remove('hidden');
+
+    const chunkSize = 100;
+    const total = parsedBibImportRows.length;
+    let uploaded = 0;
+
+    try {
+        for (let i = 0; i < total; i += chunkSize) {
+            const chunk = parsedBibImportRows.slice(i, i + chunkSize);
+            const { error } = await supabaseClient
+                .from('bib_expo_runners')
+                .upsert(chunk, { onConflict: 'bib_number' });
+
+            if (error) throw error;
+
+            uploaded += chunk.length;
+            const pct = Math.round((uploaded / total) * 100);
+            if (barEl) barEl.style.width = `${pct}%`;
+            if (pctEl) pctEl.textContent = `${pct}%`;
+            if (statusEl) statusEl.textContent = `Uploaded ${uploaded} of ${total} runners...`;
+        }
+
+        if (statusEl) statusEl.textContent = `Done! ${total} runners synced cleanly.`;
+        await loadBibExpoRunners();
+        setTimeout(() => {
+            closeBibUploadModal();
+            showBibSyncToast(`Imported ${total} runners from IQ301 sheet`);
+        }, 600);
+    } catch (err) {
+        console.error('Import error:', err);
+        if (statusEl) statusEl.textContent = `Error after ${uploaded} rows: ${err.message}`;
+        alert('Upload failed: ' + err.message);
+        if (startBtn) startBtn.disabled = false;
+    }
+}
+
+function exportBibExpoCSV() {
+    if (!bibExpoRunners.length) {
+        alert('No BIB Expo data loaded to export.');
+        return;
+    }
+    const headers = [
+        'BIB Number', 'Status', 'Collected At', 'Collected By',
+        'Full Name', 'Bib Name', 'Race', 'T-Shirt Size',
+        'Phone', 'Emergency Phone', 'Gender', 'DOB',
+        'Running Group', 'Blood Group', 'Regn Ref', 'Email', 'Notes'
+    ];
+    const csvEscape = (v) => {
+        const s = v === null || v === undefined ? '' : String(v);
+        if (s.includes('"') || s.includes(',') || s.includes('\n')) {
+            return `"${s.replace(/"/g, '""')}"`;
+        }
+        return s;
+    };
+    const lines = [headers.join(',')];
+    bibExpoRunners.forEach(r => {
+        lines.push([
+            r.bib_number,
+            r.bib_collected ? 'COLLECTED' : 'PENDING',
+            r.bib_collected_at ? formatCollectedTime(r.bib_collected_at) : '',
+            r.bib_collected_by || '',
+            r.full_name,
+            r.bib_name || '',
+            r.race,
+            r.tshirt_size || '',
+            r.phone || '',
+            r.emergency_phone || '',
+            r.gender || '',
+            r.dob || '',
+            r.running_group || '',
+            r.blood_group || '',
+            r.regn_ref || '',
+            r.email || '',
+            r.notes || ''
+        ].map(csvEscape).join(','));
+    });
+
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ECIL_BIB_Expo_Status_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+}
 

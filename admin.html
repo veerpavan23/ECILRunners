@@ -6,6 +6,7 @@
     <title>Admin Dashboard | ECIL Runners</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
 <body class="bg-gray-50 min-h-screen font-sans text-gray-800">
@@ -52,32 +53,191 @@
 
     <!-- Main Dashboard -->
     <div id="dashboard-screen" class="hidden min-h-screen flex flex-col">
-        <nav class="bg-white shadow-sm border-b border-gray-200 px-6 py-4 flex justify-between items-center">
-            <div class="flex items-center gap-4">
+        <nav class="bg-white shadow-sm border-b border-gray-200 px-4 sm:px-6 py-3.5 flex justify-between items-center sticky top-0 z-30">
+            <div class="flex items-center gap-3">
                 <img src="assets/logo.png" alt="Logo" class="h-8 mix-blend-multiply">
-                <h1 class="text-xl font-bold text-gray-800">Dashboard</h1>
+                <div>
+                    <h1 class="text-lg sm:text-xl font-bold text-gray-800 leading-tight">ECIL Runners Admin</h1>
+                    <span id="nav-admin-email" class="text-[11px] text-gray-500 hidden sm:inline-block"></span>
+                </div>
             </div>
-            <button id="logout-btn" class="text-gray-500 hover:text-red-500 font-medium">Logout</button>
+            <button id="logout-btn" class="text-sm text-gray-500 hover:text-red-500 font-semibold px-3 py-1.5 rounded-lg hover:bg-red-50 transition-colors cursor-pointer">
+                <i class="fas fa-sign-out-alt mr-1"></i> Logout
+            </button>
         </nav>
+
+        <!-- Mobile Horizontal Tab Bar -->
+        <div class="md:hidden bg-white border-b border-gray-200 px-3 py-2 flex gap-2 overflow-x-auto whitespace-nowrap">
+            <button class="px-3 py-1.5 rounded-lg bg-orange-50 text-[#F97316] font-bold text-xs flex items-center gap-1.5 shrink-0" data-tab="bib-expo">
+                <i class="fas fa-id-badge"></i> BIB Expo Desk
+            </button>
+            <button class="px-3 py-1.5 rounded-lg text-gray-600 hover:bg-gray-50 font-medium text-xs shrink-0" data-tab="events">Events</button>
+            <button class="px-3 py-1.5 rounded-lg text-gray-600 hover:bg-gray-50 font-medium text-xs shrink-0" data-tab="attendance">Registrations</button>
+            <button class="px-3 py-1.5 rounded-lg text-gray-600 hover:bg-gray-50 font-medium text-xs shrink-0" data-tab="merch">Merchandise</button>
+            <button class="px-3 py-1.5 rounded-lg text-gray-600 hover:bg-gray-50 font-medium text-xs shrink-0" data-tab="gallery">Gallery</button>
+            <button class="px-3 py-1.5 rounded-lg text-gray-600 hover:bg-gray-50 font-medium text-xs shrink-0" data-tab="users">Users</button>
+        </div>
         
         <div class="flex-1 flex overflow-hidden">
-            <!-- Sidebar -->
-            <aside class="w-64 bg-white border-r border-gray-200 p-4 space-y-2">
-                <button class="w-full text-left px-4 py-2 rounded-lg bg-orange-50 text-[#F97316] font-bold" data-tab="events">Events</button>
-                <button class="w-full text-left px-4 py-2 rounded-lg text-gray-600 hover:bg-gray-50 font-medium" data-tab="merch">Merchandise</button>
-                <button class="w-full text-left px-4 py-2 rounded-lg text-gray-600 hover:bg-gray-50 font-medium" data-tab="gallery">Gallery</button>
-                <button class="w-full text-left px-4 py-2.5 rounded-lg text-gray-700 hover:bg-gray-50 font-semibold flex items-center justify-between" data-tab="attendance">
+            <!-- Desktop Sidebar -->
+            <aside class="hidden md:block w-64 bg-white border-r border-gray-200 p-4 space-y-2 shrink-0">
+                <button class="w-full text-left px-4 py-2.5 rounded-lg bg-orange-50 text-[#F97316] font-bold flex items-center justify-between cursor-pointer" data-tab="bib-expo">
+                    <span class="flex items-center gap-2"><i class="fas fa-id-badge"></i> BIB Expo Desk</span>
+                    <span class="text-[10px] bg-[#F97316] text-white px-2 py-0.5 rounded-full uppercase">Live</span>
+                </button>
+                <button class="w-full text-left px-4 py-2 rounded-lg text-gray-600 hover:bg-gray-50 font-medium cursor-pointer" data-tab="events">Events</button>
+                <button class="w-full text-left px-4 py-2 rounded-lg text-gray-600 hover:bg-gray-50 font-medium cursor-pointer" data-tab="merch">Merchandise</button>
+                <button class="w-full text-left px-4 py-2 rounded-lg text-gray-600 hover:bg-gray-50 font-medium cursor-pointer" data-tab="gallery">Gallery</button>
+                <button class="w-full text-left px-4 py-2.5 rounded-lg text-gray-600 hover:bg-gray-50 font-medium flex items-center justify-between cursor-pointer" data-tab="attendance">
                     <span class="flex items-center gap-2"><i class="fas fa-clipboard-list text-[#F97316]"></i> Event Registrations</span>
                 </button>
-                <button class="w-full text-left px-4 py-2 rounded-lg text-gray-600 hover:bg-gray-50 font-medium" data-tab="orders">Orders (Razorpay)</button>
-                <button class="w-full text-left px-4 py-2 rounded-lg text-gray-600 hover:bg-gray-50 font-medium" data-tab="users">Manage Users</button>
+                <button class="w-full text-left px-4 py-2 rounded-lg text-gray-600 hover:bg-gray-50 font-medium cursor-pointer" data-tab="orders">Orders (Razorpay)</button>
+                <button class="w-full text-left px-4 py-2 rounded-lg text-gray-600 hover:bg-gray-50 font-medium cursor-pointer" data-tab="users">Manage Users</button>
             </aside>
             
             <!-- Content Area -->
-                        <main class="flex-1 p-8 overflow-y-auto bg-gray-50 relative">
+            <main class="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto bg-gray-50 relative">
+
+                <!-- BIB Expo Desk Tab (Primary) -->
+                <div id="tab-bib-expo" class="tab-content max-w-7xl mx-auto space-y-5">
+                    
+                    <!-- One-time DB Setup Warning Banner (shown only if bib_expo_runners table doesn't exist yet) -->
+                    <div id="bib-expo-setup-notice" class="hidden bg-amber-50 border border-amber-300 rounded-2xl p-5 shadow-sm">
+                        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                            <div>
+                                <h3 class="text-sm font-bold text-amber-900 flex items-center gap-2">
+                                    <i class="fas fa-database text-amber-600"></i> One-Time Database Setup Required
+                                </h3>
+                                <p class="text-xs text-amber-800 mt-1">
+                                    To store 980+ runners with simultaneous multi-counter BIB collection &amp; real-time sync, run <code class="bg-amber-100 px-1.5 py-0.5 rounded font-mono">bib_expo_setup.sql</code> once in your Supabase Dashboard SQL Editor.
+                                </p>
+                            </div>
+                            <div class="flex flex-wrap gap-2 shrink-0">
+                                <button onclick="copyBibSetupSQL()" class="bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm transition-colors cursor-pointer">
+                                    <i class="fas fa-copy mr-1"></i> Copy SQL
+                                </button>
+                                <button onclick="loadBibExpoRunners()" class="bg-white border border-amber-400 text-amber-900 hover:bg-amber-100 text-xs font-bold px-4 py-2 rounded-xl transition-colors cursor-pointer">
+                                    <i class="fas fa-sync-alt mr-1"></i> Check &amp; Refresh
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Top Control Header -->
+                    <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div>
+                            <div class="flex flex-wrap items-center gap-2.5">
+                                <h2 class="text-xl sm:text-2xl font-bold text-gray-900">Run Jaathara 2026 — BIB Expo Desk</h2>
+                                <span id="expo-realtime-badge" class="inline-flex items-center gap-1.5 bg-gray-100 text-gray-600 text-[11px] font-bold px-2.5 py-1 rounded-full">
+                                    <span class="w-2 h-2 rounded-full bg-gray-400"></span> Connecting Sync...
+                                </span>
+                            </div>
+                            <p class="text-xs text-gray-500 mt-1">Search by BIB Number, Name, or Phone Number and mark BIBs handed over in real time across all counters.</p>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2.5">
+                            <!-- Counter / Volunteer Label -->
+                            <div class="flex items-center bg-gray-50 border border-gray-300 rounded-xl px-3 py-1.5">
+                                <i class="fas fa-user-tag text-[#F97316] text-xs mr-2"></i>
+                                <input type="text" id="expo-counter-name" placeholder="Counter Name (e.g. Counter 1)" class="bg-transparent text-xs font-bold text-gray-800 outline-none w-36 sm:w-44" title="Your Counter / Volunteer Name logged on every BIB handover">
+                            </div>
+
+                            <button onclick="openBibUploadModal()" class="bg-[#F97316] hover:bg-orange-600 text-white px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer">
+                                <i class="fas fa-file-upload"></i> Upload IQ301 CSV/Excel
+                            </button>
+                            <button onclick="openAddSpotRunnerModal()" class="bg-gray-900 hover:bg-gray-800 text-white px-3.5 py-2 rounded-xl text-xs font-bold uppercase tracking-wider shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer">
+                                <i class="fas fa-user-plus"></i> Spot Runner
+                            </button>
+                            <button onclick="exportBibExpoCSV()" class="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 px-3.5 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5 cursor-pointer">
+                                <i class="fas fa-download"></i> Export
+                            </button>
+                            <button onclick="loadBibExpoRunners()" class="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer" title="Refresh Roster">
+                                <i class="fas fa-sync-alt"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- KPI Metrics Strip -->
+                    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                        <div class="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400 block">Total Runners</span>
+                            <div class="text-2xl sm:text-3xl font-extrabold text-gray-900 mt-1" id="kpi-total">0</div>
+                            <div class="text-[11px] text-gray-500 mt-1" id="kpi-race-breakdown">—</div>
+                        </div>
+                        <div class="bg-green-50/70 p-4 rounded-2xl border border-green-200 shadow-sm">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-green-700 block">BIBs Collected</span>
+                            <div class="flex items-baseline gap-2 mt-1">
+                                <span class="text-2xl sm:text-3xl font-extrabold text-green-700" id="kpi-collected">0</span>
+                                <span class="text-xs font-bold text-green-600" id="kpi-collected-pct">(0%)</span>
+                            </div>
+                            <div class="w-full bg-green-200 rounded-full h-1.5 mt-2">
+                                <div id="kpi-progress-bar" class="bg-green-600 h-1.5 rounded-full transition-all duration-300" style="width: 0%"></div>
+                            </div>
+                        </div>
+                        <div class="bg-orange-50/70 p-4 rounded-2xl border border-orange-200 shadow-sm">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-[#F97316] block">Pending Pickup</span>
+                            <div class="text-2xl sm:text-3xl font-extrabold text-[#F97316] mt-1" id="kpi-pending">0</div>
+                            <div class="text-[11px] text-orange-700 mt-1" id="kpi-pending-note">Ready at counters</div>
+                        </div>
+                        <div class="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400 block">Showing Results</span>
+                            <div class="text-2xl sm:text-3xl font-extrabold text-gray-800 mt-1" id="kpi-showing">0</div>
+                            <div class="text-[11px] text-gray-500 mt-1">Filtered matches</div>
+                        </div>
+                    </div>
+
+                    <!-- Search & Filter Bar -->
+                    <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 space-y-3">
+                        <div class="flex flex-col md:flex-row gap-3">
+                            <div class="relative flex-1">
+                                <i class="fas fa-search absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                                <input type="text" id="bib-search-input" oninput="onBibSearchChange()" placeholder="Search by BIB # (e.g. T001, H007, 5040), Name, or Phone Number..." class="w-full pl-11 pr-10 py-3 bg-gray-50 border border-gray-300 rounded-xl text-sm font-semibold text-gray-900 focus:ring-2 focus:ring-[#F97316] focus:border-[#F97316] focus:bg-white outline-none transition-all">
+                                <button type="button" id="bib-search-clear" onclick="clearBibSearch()" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 p-1 cursor-pointer">
+                                    <i class="fas fa-times-circle"></i>
+                                </button>
+                            </div>
+
+                            <select id="bib-filter-race" onchange="renderBibExpoList()" class="bg-gray-50 border border-gray-300 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-700 outline-none focus:ring-2 focus:ring-[#F97316]">
+                                <option value="all">All Categories</option>
+                                <option value="21.1K">21.1K TIMED RUN</option>
+                                <option value="10K">10K TIMED RUN</option>
+                                <option value="5K">5K FUN RUN</option>
+                            </select>
+
+                            <select id="bib-filter-size" onchange="renderBibExpoList()" class="bg-gray-50 border border-gray-300 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-700 outline-none focus:ring-2 focus:ring-[#F97316]">
+                                <option value="all">All T-Shirt Sizes</option>
+                                <option value="XS">XS</option>
+                                <option value="S">S</option>
+                                <option value="M">M</option>
+                                <option value="L">L</option>
+                                <option value="XL">XL</option>
+                                <option value="XXL">XXL</option>
+                                <option value="3XL">3XL</option>
+                                <option value="NA">NO SHIRT / NA</option>
+                            </select>
+                        </div>
+
+                        <!-- Status Filter Pills -->
+                        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <div class="flex flex-wrap gap-2">
+                                <button onclick="setBibStatusFilter('all')" id="pill-status-all" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-gray-900 text-white cursor-pointer transition-colors">All Runners</button>
+                                <button onclick="setBibStatusFilter('pending')" id="pill-status-pending" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-gray-100 text-gray-600 hover:bg-orange-100 hover:text-[#F97316] cursor-pointer transition-colors">Pending Pickup</button>
+                                <button onclick="setBibStatusFilter('collected')" id="pill-status-collected" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-gray-100 text-gray-600 hover:bg-green-100 hover:text-green-700 cursor-pointer transition-colors">Collected</button>
+                            </div>
+                            <div id="bib-sync-toast" class="text-xs font-semibold text-gray-500"></div>
+                        </div>
+                    </div>
+
+                    <!-- Runners List Container -->
+                    <div id="bib-expo-list" class="space-y-3">
+                        <div class="bg-white rounded-2xl border border-gray-200 p-10 text-center text-gray-500 text-sm">
+                            <i class="fas fa-spinner fa-spin mr-2"></i> Loading BIB Expo roster...
+                        </div>
+                    </div>
+                </div>
                 
                 <!-- Events Tab -->
-                <div id="tab-events" class="tab-content max-w-4xl mx-auto space-y-6">
+                <div id="tab-events" class="tab-content hidden max-w-4xl mx-auto space-y-6">
                     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
                         <h2 class="text-xl font-bold mb-4">Add New Event</h2>
                         <form id="form-event" class="space-y-4">
@@ -198,8 +358,49 @@
         </div>
     </div>
 
+    <!-- IQ301 CSV/Excel Upload Modal -->
+    <div id="bib-upload-modal" class="fixed inset-0 bg-black/60 z-50 hidden flex items-center justify-center backdrop-blur-sm p-4">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 relative">
+            <button onclick="closeBibUploadModal()" class="absolute top-4 right-4 text-gray-400 hover:text-red-500 transition-colors">
+                <i class="fas fa-times text-2xl"></i>
+            </button>
+            <h2 class="text-2xl font-syncopate font-bold mb-2 text-gray-900">Upload IQ301 Runner Sheet</h2>
+            <p class="text-xs text-gray-500 mb-5">
+                Parsed 100% in your browser (supports IQ301 raw <code>.csv</code> / <code>.xlsx</code> exports including Army &amp; Vuya formats). Already-collected BIBs are preserved during re-uploads.
+            </p>
+
+            <div class="border-2 border-dashed border-orange-300 rounded-xl p-6 text-center bg-orange-50/40 hover:bg-orange-50 transition-colors mb-4">
+                <i class="fas fa-file-excel text-4xl text-[#F97316] mb-3"></i>
+                <p class="text-sm font-bold text-gray-800 mb-1">Select IQ301 CSV or Excel File</p>
+                <p class="text-xs text-gray-500 mb-4">Accepted: .csv, .xlsx, .xls (Client-side parsed, zero Vercel upload limit)</p>
+                <input type="file" id="bib-upload-file" accept=".csv,.xlsx,.xls" class="block w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-bold file:bg-[#F97316] file:text-white hover:file:bg-orange-600 cursor-pointer mx-auto max-w-sm">
+            </div>
+
+            <div id="bib-upload-preview" class="hidden bg-gray-50 border border-gray-200 rounded-xl p-4 mb-4 text-sm space-y-2"></div>
+
+            <div id="bib-upload-progress" class="hidden mb-4">
+                <div class="flex justify-between text-xs font-bold text-gray-700 mb-1">
+                    <span id="bib-upload-status">Uploading batches...</span>
+                    <span id="bib-upload-pct">0%</span>
+                </div>
+                <div class="w-full bg-gray-200 rounded-full h-2.5 overflow-hidden">
+                    <div id="bib-upload-progress-bar" class="bg-[#F97316] h-2.5 rounded-full transition-all duration-200" style="width: 0%"></div>
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-3 pt-2 border-t">
+                <button type="button" onclick="closeBibUploadModal()" class="px-4 py-2 rounded-lg border border-gray-300 text-sm font-bold text-gray-700 hover:bg-gray-50">
+                    Cancel
+                </button>
+                <button type="button" id="btn-start-bib-import" disabled onclick="startBibImport()" class="px-5 py-2 rounded-lg bg-[#F97316] text-white text-sm font-bold hover:bg-orange-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                    <i class="fas fa-cloud-upload-alt mr-1.5"></i> Upload to BIB Expo Desk
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- Inline Admin Script to bypass all browser cache & network loading issues -->
-    <script src="admin.js?v=20261021_v15"></script>
+    <script src="admin.js?v=20261203_v1"></script>
 </body>
 </html>
 
