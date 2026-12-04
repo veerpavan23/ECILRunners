@@ -1038,6 +1038,7 @@ const authSubmitBtn = document.getElementById('auth-submit-btn');
 const authToggleMode = document.getElementById('auth-toggle-mode');
 const authTogglePrefix = document.getElementById('auth-toggle-prefix');
 const authTitle = document.getElementById('auth-title');
+const authSubtitle = document.getElementById('auth-subtitle');
 const navLogoutBtn = document.getElementById('nav-logout-btn');
 const toggleAuthPasswordBtn = document.getElementById('toggle-auth-password');
 const toggleAuthPasswordIcon = document.getElementById('toggle-auth-password-icon');
