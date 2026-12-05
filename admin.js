@@ -1528,7 +1528,8 @@ function subscribeBibExpoRealtime() {
                 if (idx >= 0) bibExpoRunners[idx] = payload.new;
                 else bibExpoRunners.push(payload.new);
                 if (payload.new.bib_collected) {
-                    showBibSyncToast(`Live Sync: BIB ${payload.new.bib_number} collected (${payload.new.bib_collected_by || 'Counter'})`);
+                    const info = parseBibCollectedBy(payload.new.bib_collected_by);
+                    showBibSyncToast(`Live Sync: BIB ${payload.new.bib_number} collected by ${info.collector || 'Self'}${info.desk ? ` (${info.desk})` : ''}`);
                 } else {
                     showBibSyncToast(`Live Sync: BIB ${payload.new.bib_number} updated`);
                 }
@@ -1630,6 +1631,26 @@ function formatCollectedTime(iso) {
     }
 }
 
+function parseBibCollectedBy(rawVal) {
+    const val = String(rawVal || '').trim();
+    if (!val) return { collector: '', desk: '' };
+    const sep = ' | Desk: ';
+    const idx = val.indexOf(sep);
+    if (idx !== -1) {
+        return {
+            collector: val.slice(0, idx).trim(),
+            desk: val.slice(idx + sep.length).trim()
+        };
+    }
+    return { collector: val, desk: '' };
+}
+
+function formatBibCollectedByValue(collectorName, deskName) {
+    const c = String(collectorName || '').trim() || 'Self';
+    const d = String(deskName || '').trim();
+    return d ? `${c} | Desk: ${d}` : c;
+}
+
 function renderBibExpoList() {
     const listEl = document.getElementById('bib-expo-list');
     if (!listEl) return;
@@ -1714,6 +1735,7 @@ function renderBibExpoList() {
                 : 'bg-teal-100 text-teal-800 border-teal-200';
         const tshirt = r.tshirt_size && r.tshirt_size !== '-' ? r.tshirt_size : 'N/A';
         const phoneDisplay = r.phone || (r.emergency_phone ? `${r.emergency_phone} (Emerg)` : 'No Phone');
+        const collectedInfo = parseBibCollectedBy(r.bib_collected_by);
 
         return `
             <div class="bg-white rounded-2xl border ${isCollected ? 'border-green-300 bg-green-50/30' : 'border-gray-200 hover:border-orange-300'} p-4 shadow-sm transition-all flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1744,7 +1766,7 @@ function renderBibExpoList() {
                         ${isCollected ? `
                             <div class="inline-flex flex-wrap items-center gap-2 text-xs font-bold text-green-700 bg-green-100 px-3 py-1 rounded-lg mt-1">
                                 <i class="fas fa-check-circle"></i>
-                                <span>Collected by <strong>${escapeBibHtml(r.bib_collected_by || 'Counter')}</strong> • ${escapeBibHtml(formatCollectedTime(r.bib_collected_at))}</span>
+                                <span>Collected by <strong>${escapeBibHtml(collectedInfo.collector || 'Self')}</strong>${collectedInfo.desk ? ` <span class="font-normal text-green-700/80">(Desk: ${escapeBibHtml(collectedInfo.desk)})</span>` : ''} • ${escapeBibHtml(formatCollectedTime(r.bib_collected_at))}</span>
                             </div>
                         ` : ''}
                         ${r.notes ? `<div class="text-xs text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg inline-block mt-1"><i class="fas fa-sticky-note mr-1"></i>${escapeBibHtml(r.notes)}</div>` : ''}
@@ -1760,7 +1782,7 @@ function renderBibExpoList() {
                             <i class="fas fa-undo mr-1"></i> Undo
                         </button>
                     ` : `
-                        <button onclick="markBibCollected('${r.id}')" class="flex-1 md:flex-none px-5 py-2.5 rounded-xl bg-green-600 hover:bg-green-700 active:scale-[0.98] text-white text-sm font-extrabold shadow-sm transition-all cursor-pointer">
+                        <button onclick="openCollectBibModal('${r.id}')" class="flex-1 md:flex-none px-5 py-2.5 rounded-xl bg-green-600 hover:bg-green-700 active:scale-[0.98] text-white text-sm font-extrabold shadow-sm transition-all cursor-pointer">
                             <i class="fas fa-check mr-1.5"></i> Mark Collected
                         </button>
                     `}
@@ -1780,21 +1802,152 @@ function renderBibExpoList() {
     listEl.innerHTML = cardsHtml + showMoreHtml;
 }
 
-async function markBibCollected(id) {
+function openCollectBibModal(id) {
     const runner = bibExpoRunners.find(r => r.id === id);
     if (!runner) return;
 
-    const counterName = getExpoCounterName();
+    const tshirt = runner.tshirt_size && runner.tshirt_size !== '-' ? runner.tshirt_size : 'N/A';
+    const defaultDesk = getExpoCounterName();
+
+    document.getElementById('edit-modal-title').textContent = `Collect BIB — ${runner.bib_number}`;
+    document.getElementById('edit-modal-content').innerHTML = `
+        <form id="form-collect-bib" class="space-y-5">
+            <div class="bg-orange-50/70 border border-orange-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <div class="text-base font-extrabold text-gray-900">${escapeBibHtml(runner.full_name)}</div>
+                    <div class="text-xs text-gray-600 mt-0.5">
+                        ${escapeBibHtml(runner.race)} • T-Shirt: <strong>${escapeBibHtml(tshirt)}</strong> • Phone: <strong>${escapeBibHtml(runner.phone || runner.emergency_phone || 'N/A')}</strong>
+                    </div>
+                </div>
+                <span class="px-3 py-1 rounded-lg bg-gray-900 text-white font-mono font-black text-sm">BIB ${escapeBibHtml(runner.bib_number)}</span>
+            </div>
+
+            <div>
+                <label class="block text-xs font-extrabold uppercase tracking-wider text-gray-600 mb-2">Who is collecting the BIB?</label>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label id="lbl-collect-self" class="flex items-start gap-3 p-3.5 rounded-xl border-2 border-[#F97316] bg-orange-50/50 cursor-pointer transition-all">
+                        <input type="radio" name="cb-collector-type" value="self" checked class="mt-0.5 w-4 h-4 accent-[#F97316]">
+                        <div>
+                            <div class="text-sm font-extrabold text-gray-900">Self (${escapeBibHtml(runner.full_name)})</div>
+                            <div class="text-xs text-gray-500">Runner collecting in person</div>
+                        </div>
+                    </label>
+                    <label id="lbl-collect-other" class="flex items-start gap-3 p-3.5 rounded-xl border-2 border-gray-200 bg-white hover:border-gray-300 cursor-pointer transition-all">
+                        <input type="radio" name="cb-collector-type" value="other" class="mt-0.5 w-4 h-4 accent-[#F97316]">
+                        <div>
+                            <div class="text-sm font-extrabold text-gray-900">Someone Else</div>
+                            <div class="text-xs text-gray-500">Friend, family, or representative</div>
+                        </div>
+                    </label>
+                </div>
+            </div>
+
+            <div id="cb-other-details" class="hidden bg-amber-50/70 border border-amber-200 rounded-xl p-4 space-y-3">
+                <div>
+                    <label class="block text-xs font-bold text-gray-700 mb-1">Collector Full Name *</label>
+                    <input type="text" id="cb-other-name" placeholder="Enter name of person collecting the BIB" class="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm font-semibold focus:ring-2 focus:ring-[#F97316] focus:border-[#F97316] outline-none">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-700 mb-1">Collector Phone / Relation (Optional)</label>
+                    <input type="text" id="cb-other-note" placeholder="e.g. 9876543210 • Friend" class="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-[#F97316] focus:border-[#F97316] outline-none">
+                </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-3 bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs">
+                <span class="font-bold text-gray-600"><i class="fas fa-desktop mr-1.5 text-gray-400"></i>Issuing Counter / Admin:</span>
+                <input type="text" id="cb-desk-name" value="${escapeBibHtml(defaultDesk)}" class="bg-white border border-gray-300 rounded-lg px-2.5 py-1 text-xs font-semibold text-gray-800 w-44 text-right">
+            </div>
+
+            <div class="flex justify-end gap-3 pt-2 border-t">
+                <button type="button" onclick="closeEditModal()" class="px-4 py-2.5 rounded-xl border border-gray-300 text-sm font-bold text-gray-700 hover:bg-gray-50 cursor-pointer">Cancel</button>
+                <button type="submit" id="cb-submit-btn" class="px-5 py-2.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-sm font-extrabold shadow-sm transition-colors cursor-pointer">
+                    <i class="fas fa-check mr-1.5"></i> Confirm &amp; Mark Collected
+                </button>
+            </div>
+        </form>
+    `;
+    document.getElementById('edit-modal').classList.remove('hidden');
+
+    const radios = document.querySelectorAll('input[name="cb-collector-type"]');
+    const otherWrap = document.getElementById('cb-other-details');
+    const otherNameInput = document.getElementById('cb-other-name');
+    const lblSelf = document.getElementById('lbl-collect-self');
+    const lblOther = document.getElementById('lbl-collect-other');
+
+    radios.forEach(radio => {
+        radio.addEventListener('change', () => {
+            const isOther = radio.value === 'other' && radio.checked;
+            if (otherWrap) otherWrap.classList.toggle('hidden', !isOther);
+            if (otherNameInput) {
+                otherNameInput.required = isOther;
+                if (isOther) setTimeout(() => otherNameInput.focus(), 50);
+            }
+            if (lblSelf) {
+                lblSelf.className = isOther
+                    ? 'flex items-start gap-3 p-3.5 rounded-xl border-2 border-gray-200 bg-white hover:border-gray-300 cursor-pointer transition-all'
+                    : 'flex items-start gap-3 p-3.5 rounded-xl border-2 border-[#F97316] bg-orange-50/50 cursor-pointer transition-all';
+            }
+            if (lblOther) {
+                lblOther.className = isOther
+                    ? 'flex items-start gap-3 p-3.5 rounded-xl border-2 border-[#F97316] bg-orange-50/50 cursor-pointer transition-all'
+                    : 'flex items-start gap-3 p-3.5 rounded-xl border-2 border-gray-200 bg-white hover:border-gray-300 cursor-pointer transition-all';
+            }
+        });
+    });
+
+    document.getElementById('form-collect-bib').onsubmit = async (e) => {
+        e.preventDefault();
+        const selectedType = document.querySelector('input[name="cb-collector-type"]:checked')?.value || 'self';
+        const otherName = (document.getElementById('cb-other-name')?.value || '').trim();
+        const otherNote = (document.getElementById('cb-other-note')?.value || '').trim();
+        const deskName = (document.getElementById('cb-desk-name')?.value || '').trim() || defaultDesk;
+
+        if (selectedType === 'other' && !otherName) {
+            alert('Please enter the name of the person collecting the BIB.');
+            otherNameInput?.focus();
+            return;
+        }
+
+        const collectorDisplay = selectedType === 'self' ? `Self (${runner.full_name})` : otherName;
+        const extraNote = selectedType === 'other' && otherNote
+            ? `Collected by ${otherName} (${otherNote})`
+            : '';
+
+        const submitBtn = document.getElementById('cb-submit-btn');
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1.5"></i> Saving...';
+        }
+
+        await markBibCollected(id, collectorDisplay, deskName, extraNote);
+        closeEditModal();
+    };
+}
+
+async function markBibCollected(id, collectorDisplay = null, deskName = null, extraNote = '') {
+    const runner = bibExpoRunners.find(r => r.id === id);
+    if (!runner) return;
+
+    const finalDesk = (deskName || getExpoCounterName() || '').trim();
+    const finalCollector = (collectorDisplay || `Self (${runner.full_name})`).trim();
+    const collectedByStored = formatBibCollectedByValue(finalCollector, finalDesk);
     const nowIso = new Date().toISOString();
+
+    const updateFields = {
+        bib_collected: true,
+        bib_collected_at: nowIso,
+        bib_collected_by: collectedByStored,
+        updated_at: nowIso
+    };
+
+    if (extraNote) {
+        const existingNotes = (runner.notes || '').trim();
+        updateFields.notes = existingNotes ? `${existingNotes} | ${extraNote}` : extraNote;
+    }
 
     const { data, error } = await supabaseClient
         .from('bib_expo_runners')
-        .update({
-            bib_collected: true,
-            bib_collected_at: nowIso,
-            bib_collected_by: counterName,
-            updated_at: nowIso
-        })
+        .update(updateFields)
         .eq('id', id)
         .eq('bib_collected', false)
         .select();
@@ -1816,7 +1969,8 @@ async function markBibCollected(id) {
             if (idx >= 0) bibExpoRunners[idx] = latest;
             updateBibExpoKPIs();
             renderBibExpoList();
-            alert(`Already collected!\n\nBIB ${latest.bib_number} (${latest.full_name}) was just marked collected by "${latest.bib_collected_by || 'another counter'}" at ${formatCollectedTime(latest.bib_collected_at)}.`);
+            const info = parseBibCollectedBy(latest.bib_collected_by);
+            alert(`Already collected!\n\nBIB ${latest.bib_number} (${latest.full_name}) was just marked collected by "${info.collector || 'another person'}"${info.desk ? ` at ${info.desk}` : ''} (${formatCollectedTime(latest.bib_collected_at)}).`);
         }
         return;
     }
@@ -1826,7 +1980,7 @@ async function markBibCollected(id) {
     if (idx >= 0) bibExpoRunners[idx] = updated;
     updateBibExpoKPIs();
     renderBibExpoList();
-    showBibSyncToast(`BIB ${updated.bib_number} marked collected (${counterName})`);
+    showBibSyncToast(`BIB ${updated.bib_number} collected by ${finalCollector}`);
 }
 
 async function unmarkBibCollected(id) {
@@ -1862,6 +2016,8 @@ async function unmarkBibCollected(id) {
 function openEditBibRunnerModal(id) {
     const runner = bibExpoRunners.find(r => r.id === id);
     if (!runner) return;
+
+    const collectedInfo = parseBibCollectedBy(runner.bib_collected_by);
 
     document.getElementById('edit-modal-title').textContent = `Runner Details — BIB ${runner.bib_number}`;
     document.getElementById('edit-modal-content').innerHTML = `
@@ -1904,6 +2060,18 @@ function openEditBibRunnerModal(id) {
                     <input type="text" id="eb-eph" value="${escapeBibHtml(runner.emergency_phone || '')}" class="w-full border rounded-lg p-2.5 text-sm">
                 </div>
             </div>
+            ${runner.bib_collected ? `
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-green-50 border border-green-200 rounded-xl p-3.5">
+                    <div>
+                        <label class="block text-xs font-bold text-green-800 mb-1">Collected By (Runner / Representative)</label>
+                        <input type="text" id="eb-collected-by" value="${escapeBibHtml(collectedInfo.collector)}" placeholder="e.g. Self or Friend Name" class="w-full bg-white border border-green-300 rounded-lg p-2 text-sm font-semibold">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-green-800 mb-1">Issued Counter / Admin</label>
+                        <input type="text" id="eb-collected-desk" value="${escapeBibHtml(collectedInfo.desk || getExpoCounterName())}" class="w-full bg-white border border-green-300 rounded-lg p-2 text-sm">
+                    </div>
+                </div>
+            ` : ''}
             <div>
                 <label class="block text-xs font-bold text-gray-600 mb-1">Desk Notes (e.g. "Collected by friend Arjun", "Size swapped XL->L")</label>
                 <textarea id="eb-notes" rows="2" class="w-full border rounded-lg p-2.5 text-sm" placeholder="Optional handover note...">${escapeBibHtml(runner.notes || '')}</textarea>
@@ -1929,6 +2097,11 @@ function openEditBibRunnerModal(id) {
             notes: document.getElementById('eb-notes').value.trim(),
             updated_at: new Date().toISOString()
         };
+        if (runner.bib_collected) {
+            const cName = (document.getElementById('eb-collected-by')?.value || '').trim() || `Self (${updates.full_name})`;
+            const dName = (document.getElementById('eb-collected-desk')?.value || '').trim();
+            updates.bib_collected_by = formatBibCollectedByValue(cName, dName);
+        }
         const { data, error } = await supabaseClient.from('bib_expo_runners').update(updates).eq('id', id).select();
         if (error) {
             alert('Failed to update runner: ' + error.message);
@@ -1991,11 +2164,18 @@ function openAddSpotRunnerModal() {
                     </select>
                 </div>
             </div>
-            <div>
+            <div class="space-y-2.5 bg-green-50/70 border border-green-200 rounded-xl p-3">
                 <label class="flex items-center gap-2 text-sm font-bold text-green-700 cursor-pointer">
                     <input type="checkbox" id="sr-collected" checked class="w-4 h-4 accent-green-600">
                     Mark BIB as Collected right now (${escapeBibHtml(getExpoCounterName())})
                 </label>
+                <div id="sr-collector-wrap" class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    <select id="sr-collect-type" class="bg-white border border-green-300 rounded-lg p-2 text-xs font-bold text-gray-800">
+                        <option value="self">Collected by: Self (Runner)</option>
+                        <option value="other">Collected by: Someone Else</option>
+                    </select>
+                    <input type="text" id="sr-collector-name" placeholder="Enter collector name..." class="hidden bg-white border border-green-300 rounded-lg p-2 text-xs font-semibold">
+                </div>
             </div>
             <div class="flex justify-end gap-3 pt-2 border-t">
                 <button type="button" onclick="closeEditModal()" class="px-4 py-2 rounded-lg border text-sm font-bold text-gray-600">Cancel</button>
@@ -2005,22 +2185,50 @@ function openAddSpotRunnerModal() {
     `;
     document.getElementById('edit-modal').classList.remove('hidden');
 
+    const srCollectedChk = document.getElementById('sr-collected');
+    const srWrap = document.getElementById('sr-collector-wrap');
+    const srType = document.getElementById('sr-collect-type');
+    const srCName = document.getElementById('sr-collector-name');
+    if (srCollectedChk && srWrap) {
+        srCollectedChk.addEventListener('change', () => {
+            srWrap.classList.toggle('hidden', !srCollectedChk.checked);
+        });
+    }
+    if (srType && srCName) {
+        srType.addEventListener('change', () => {
+            const isOther = srType.value === 'other';
+            srCName.classList.toggle('hidden', !isOther);
+            srCName.required = isOther && !!srCollectedChk?.checked;
+            if (isOther) srCName.focus();
+        });
+    }
+
     document.getElementById('form-spot-runner').onsubmit = async (e) => {
         e.preventDefault();
         const collectedNow = document.getElementById('sr-collected').checked;
+        const runnerName = document.getElementById('sr-name').value.trim();
+        const cType = document.getElementById('sr-collect-type')?.value || 'self';
+        const cOther = (document.getElementById('sr-collector-name')?.value || '').trim();
+        if (collectedNow && cType === 'other' && !cOther) {
+            alert('Please enter the collector name.');
+            return;
+        }
+        const collectorVal = collectedNow
+            ? formatBibCollectedByValue(cType === 'self' ? `Self (${runnerName})` : cOther, getExpoCounterName())
+            : null;
         const nowIso = new Date().toISOString();
         const row = {
             bib_number: document.getElementById('sr-bib').value.trim().toUpperCase(),
             regn_ref: 'SPOT',
-            full_name: document.getElementById('sr-name').value.trim(),
-            bib_name: document.getElementById('sr-name').value.trim(),
+            full_name: runnerName,
+            bib_name: runnerName,
             phone: document.getElementById('sr-phone').value.trim(),
             gender: document.getElementById('sr-gender').value,
             race: document.getElementById('sr-race').value,
             tshirt_size: document.getElementById('sr-size').value,
             bib_collected: collectedNow,
             bib_collected_at: collectedNow ? nowIso : null,
-            bib_collected_by: collectedNow ? getExpoCounterName() : null,
+            bib_collected_by: collectorVal,
             updated_at: nowIso
         };
 
@@ -2338,7 +2546,7 @@ function exportBibExpoCSV() {
         return;
     }
     const headers = [
-        'BIB Number', 'Status', 'Collected At', 'Collected By',
+        'BIB Number', 'Status', 'Collected At', 'Collected By', 'Issued Desk',
         'Full Name', 'Bib Name', 'Race', 'T-Shirt Size',
         'Phone', 'Emergency Phone', 'Gender', 'DOB',
         'Running Group', 'Blood Group', 'Regn Ref', 'Email', 'Notes'
@@ -2352,11 +2560,13 @@ function exportBibExpoCSV() {
     };
     const lines = [headers.join(',')];
     bibExpoRunners.forEach(r => {
+        const collectedInfo = parseBibCollectedBy(r.bib_collected_by);
         lines.push([
             r.bib_number,
             r.bib_collected ? 'COLLECTED' : 'PENDING',
             r.bib_collected_at ? formatCollectedTime(r.bib_collected_at) : '',
-            r.bib_collected_by || '',
+            collectedInfo.collector,
+            collectedInfo.desk,
             r.full_name,
             r.bib_name || '',
             r.race,
